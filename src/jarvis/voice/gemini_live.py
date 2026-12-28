@@ -1,8 +1,7 @@
 """Gemini Live adapter: the only module that imports google-genai (ADR-0002).
 
-`build_config()` and `translate()` are pure, so the vendor mapping is tested offline. The socket
-is reached through a `Connector`, which tests replace; the live path is exercised by
-`spikes/d_session_smoke.py`.
+`build_config()` and `translate()` are pure, so the vendor mapping is tested offline. Tests replace
+the `Connector`, which opens the socket; `spikes/d_session_smoke.py` uses the real one.
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ from jarvis.voice.base import (
     OverQuota,
     Picture,
     Reply,
-    ResumeRefusedError,
     ResumptionHandle,
     SaidText,
     ToolCall,
@@ -38,6 +36,7 @@ from jarvis.voice.base import (
     VoiceEvent,
 )
 from jarvis.voice.duration import parse_duration
+from jarvis.voice.troubles import SOCKET, every_message, refusal
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +78,8 @@ Connector = Callable[[str, types.LiveConnectConfig], AbstractAsyncContextManager
 
 def gemini_connector() -> Connector:
     """Connect with the key in GEMINI_API_KEY (ADR-0012); the SDK reads it, Jarvis never logs it."""
-    client = genai.Client(http_options=types.HttpOptions(api_version="v1beta"))
+    options = types.HttpOptions(api_version="v1beta", async_client_args=dict(SOCKET))
+    client = genai.Client(http_options=options)
 
     def connect(
         model: str, config: types.LiveConnectConfig
@@ -218,8 +218,9 @@ class GeminiLiveBackend:
             session = await stack.enter_async_context(self._connector(self._settings.model, config))
         except BaseException as exc:
             await stack.aclose()
-            if resume_handle and isinstance(exc, errors.APIError) and exc.code in (1007, 1008):
-                raise ResumeRefusedError(str(exc)) from exc  # 1006 is a line that is down
+            resuming = resume_handle is not None
+            if isinstance(exc, errors.APIError) and (no := refusal(exc.code, str(exc), resuming)):
+                raise no from exc
             raise
         self._stack, self._session, self._user_active = stack, session, False
 
@@ -271,12 +272,10 @@ class GeminiLiveBackend:
             await self._require().send_tool_response(function_responses=[response])
 
     async def events(self) -> AsyncIterator[VoiceEvent]:
-        session = self._require()
         try:
-            while True:  # receive() stops after each turn; the connection outlives turns
-                async for msg in session.receive():
-                    for event in translate(msg):
-                        yield event
+            async for msg in every_message(self._require().receive):
+                for event in translate(msg):
+                    yield event
         except errors.APIError as exc:
             # The SDK reports every close this way, including our own (code 1000).
             log.info("live connection closed: %s", exc.code)

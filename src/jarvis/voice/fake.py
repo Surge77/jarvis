@@ -46,10 +46,14 @@ class FakeBackend:
         self.connects: list[str | None] = []
         self.compression_triggers: list[int] = []
         self.fail_connects = 0  # the next N connect() calls raise ConnectionError
+        self.refusal: Exception | None = None  # every connect() raises it
+        self.hung = False  # connect() never comes back
+        self.stalled = False  # nor does a send: the network is gone, and nobody has said so
         self.refuse_handles = False  # like a server that thinks the old connection still lives
         self._queue: asyncio.Queue[object] = asyncio.Queue()
         self._open = False
         self._connection = 0  # bumped on every connect
+        self._user_talking = False  # on this connection
 
     # --- test controls -------------------------------------------------------------------
 
@@ -70,42 +74,51 @@ class FakeBackend:
 
     async def connect(self, resume_handle: str | None = None) -> None:
         self.connects.append(resume_handle)
+        if self.hung:
+            await asyncio.Event().wait()
+        if self.refusal is not None:
+            raise self.refusal
         if self.fail_connects > 0:
             self.fail_connects -= 1
             raise ConnectionError("scripted connect failure")
         if self.refuse_handles and resume_handle is not None:
             raise ResumeRefusedError("already connected to an existing client")
         self._connection += 1
-        self._open = True
+        self._open, self._user_talking = True, False
 
-    def _require_open(self) -> None:
+    async def _line(self) -> None:
         if not self._open:
             raise NotConnectedError("session is not connected")
+        if self.stalled:
+            await asyncio.Event().wait()
 
     async def send_audio(self, pcm: bytes) -> None:
-        self._require_open()
+        await self._line()
+        self._user_talking = True
         self.sent.append(Sent("audio", pcm))
 
     async def end_turn(self) -> None:
-        self._require_open()
-        self.sent.append(Sent("end_turn"))
+        await self._line()
+        if self._user_talking:  # else nothing was said on this connection: the real one sends none
+            self.sent.append(Sent("end_turn"))
+        self._user_talking = False
 
     async def send_turn(self, pcm: bytes, note: str) -> None:
-        self._require_open()
+        await self._line()
         self.sent.append(Sent("turn", (pcm, note)))
 
     async def send_picture(self, picture: Picture, *, answer: bool = False) -> None:
-        self._require_open()
+        await self._line()
         self.sent.append(Sent("picture turn" if answer else "picture", picture))
 
     async def send_text(self, text: str, *, answer: bool = True) -> None:
-        self._require_open()
+        await self._line()
         self.sent.append(Sent("text" if answer else "context", text))
 
     async def send_tool_result(
         self, call_id: str, name: str, result: Mapping[str, Any], how: Reply = Reply.FINAL
     ) -> None:
-        self._require_open()
+        await self._line()
         payload = {
             "call_id": call_id,
             "name": name,

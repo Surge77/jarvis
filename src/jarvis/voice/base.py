@@ -136,12 +136,20 @@ class ResumeRefusedError(RuntimeError):
     """The server answered, and will not give the earlier conversation back."""
 
 
+class KeyRefusedError(RuntimeError):
+    """The service does not accept the API key: trying again cannot help."""
+
+
+class QuotaRefusedError(RuntimeError):
+    """The service does not connect because too much was used."""
+
+
 class VoiceBackend(Protocol):
     """A live, bidirectional voice session."""
 
     async def connect(self, resume_handle: str | None = None) -> None:
         """Open the session, resuming an earlier one when a handle is given. ResumeRefusedError if
-        the server does not want to resume it."""
+        the server does not want to resume it, KeyRefusedError if it does not want this key."""
         ...
 
     async def send_audio(self, pcm: bytes) -> None:
@@ -186,5 +194,5 @@ class VoiceBackend(Protocol):
         ...
 
     async def close(self) -> None:
-        """Close the connection. Safe to call twice."""
+        """Close the connection. Safe to call twice. A dead one must not take long."""
         ...

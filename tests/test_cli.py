@@ -154,6 +154,10 @@ def test_audit_shows_the_log_and_checks_it(
     assert main(["audit", "verify"]) == 1
     assert "PROBLEM: line 1 was changed" in capsys.readouterr().out
 
+    log.path.write_text('{"note": 1}\n{"event": null, "tool": 5}\n', encoding="utf-8")
+    assert main(["audit"]) == 1
+    assert "line 1 is damaged" in capsys.readouterr().out
+
 
 def test_the_wake_word_is_fetched_only_when_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

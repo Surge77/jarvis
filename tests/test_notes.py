@@ -73,12 +73,30 @@ def test_the_same_note_is_kept_once(notes: Notes) -> None:
         ("  - ", "nothing to remember"),
         ("x" * 301, "300 characters"),
         ("The key is AIza" + "Sy" + "Q" * 33, "does not store those"),
+        ("My wifi password is hunter2hunter2", "does not store those"),
+        ("PIN: 4711", "does not store those"),
+        ("The API key = ab_cd$ef", "does not store those"),
+        ("Both passwords are 'corr3ct horse'", "does not store those"),
     ],
 )
 def test_some_notes_are_refused(notes: Notes, note: str, reason: str) -> None:
     with pytest.raises(NotesError, match=reason):
         notes.add(note, About.USER)
     assert not notes.path.exists()
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "The token is refreshed hourly.",
+        "The password is in the team's vault.",
+        "Passwords are 12 characters long here.",
+        "The secret is well-kept.",
+        "Pin is the word for a map marker",
+    ],
+)
+def test_notes_about_secrets_are_not_secrets(notes: Notes, note: str) -> None:
+    assert notes.add(note, About.USER) == note
 
 
 def test_only_one_note_goes_at_a_time(notes: Notes) -> None:

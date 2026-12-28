@@ -18,7 +18,7 @@ from jarvis.audio.devices import (
     echo_mode,
     wasapi_settings,
 )
-from jarvis.audio.echo import EchoMode
+from jarvis.audio.echo_mode import EchoMode
 
 HEADPHONE = Device(13, "Headphone (Realtek(R) Audio)", is_input=False, is_default=True)
 SPEAKER = Device(12, "Speaker (Realtek(R) Audio)", is_input=False, is_default=False)

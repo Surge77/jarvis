@@ -151,6 +151,57 @@ def test_describe_says_when_the_end_of_speech_is_estimated() -> None:
     assert "estimated" in text
 
 
+def test_what_never_became_a_turn_is_not_charged_to_the_next_one() -> None:
+    (turn,) = turns(
+        [
+            r(0, "voice_onset"),
+            r(1000, "speech_end"),  # refused: no end_turn follows
+            r(8000, "voice_onset"),
+            r(9400, "end_turn"),
+            r(9900, "first_audio"),
+        ]
+    )
+    assert turn.to_first_audio_ms == 500 + END_SILENCE_MS
+
+
+def test_the_silence_before_the_end_is_counted_as_it_was() -> None:
+    by_key, called = turns(
+        [
+            r(1000, "end_turn", silence_ms=0),  # the talk key
+            r(1500, "first_audio"),
+            r(1600, "turn_complete"),
+            r(5000, "end_turn", silence_ms=992, cold=True),
+            r(5500, "first_audio"),
+        ]
+    )
+    assert (by_key.to_first_audio_ms, called.to_first_audio_ms) == (500, 1492)
+
+
+def test_an_interruption_that_had_to_wait_counts_from_when_it_was_over() -> None:
+    (turn,) = turns(
+        [
+            r(0, "voice_onset"),
+            r(300, "barge_in_confirmed"),
+            r(1000, "speech_end"),
+            r(1400, "barge_in_over", silence_ms=384),
+            r(1500, "voice_onset"),  # echo of the old answer's last word
+            r(2600, "end_turn", whole=True),
+            r(3000, "first_audio"),
+        ]
+    )
+    assert (turn.speech_end_ms, turn.to_first_audio_ms) == (1000, 2000)
+
+
+def test_what_was_slow_or_lost_is_said() -> None:
+    records = [r(0, "end_turn", cold=True, lost_frames=7), r(900, "end_turn", lost_frames=9)]
+    result = summary(records)
+    assert (result["cold"], result["lost_frames"], result["lost_bytes"]) == (1, 9, 0)
+    text = describe(result)
+    assert "1 waited for a connection" in text
+    assert "9 microphone frames" in text
+    assert "lost" not in describe(summary([r(0, "end_turn")]))
+
+
 def test_the_old_answers_audio_is_not_the_answer_to_an_interruption() -> None:
     (turn,) = turns(
         [

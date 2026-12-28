@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from jarvis import commands, talk
-from jarvis.audio.echo import EchoMode
+from jarvis import talk
+from jarvis.audio import model_files
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.model_files import WAKE, ModelFilesError, Models
 from jarvis.audit import AuditLog
 from jarvis.cli import build_parser, main
-from jarvis.talk import SetupError
+from jarvis.options import SetupError
 
 
 @pytest.fixture(autouse=True)
@@ -172,11 +175,29 @@ def test_the_wake_word_is_fetched_only_when_asked_for(
         if len(asked) == 2:
             raise ModelFilesError("no connection")
 
-    monkeypatch.setattr(commands, "fetch", fetch)
+    monkeypatch.setattr(model_files, "fetch", fetch)
     assert main(["wake"]) == 0
     assert asked == [tmp_path / "jarvis" / "models"]
     assert main(["wake"]) == 1
     assert "no connection" in capsys.readouterr().err
+
+
+def test_small_commands_do_not_load_what_only_talking_needs() -> None:
+    """It takes a second."""
+    heavy = {"google.genai", "livekit", "numpy", "onnxruntime", "sounddevice"}
+    code = f"import sys, jarvis.cli; print(sorted({heavy} & sys.modules.keys()))"
+    command = [sys.executable, "-c", code]
+    ran = subprocess.run(command, capture_output=True, text=True, check=True)  # noqa: S603
+    assert ran.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("text", ["[1, 2]\n", '{"hello": 1}\n', "no json\n"])
+def test_what_is_not_a_trace_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    (tmp_path / "x.jsonl").write_text(text)
+    assert main(["latency", str(tmp_path / "x.jsonl")]) == 1
+    assert "cannot read" in capsys.readouterr().err
 
 
 def test_without_it_talk_says_how_to_get_it(

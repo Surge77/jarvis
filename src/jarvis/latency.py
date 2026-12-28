@@ -2,7 +2,9 @@
 
 A turn starts at `end_turn`, when Jarvis told the server the user had finished. A bench also
 marks `speech_end`, the true end of the recorded speech, which a live run cannot know; there the
-detector's end silence stands in for it. A barge-in starts at a `voice_onset` (or a `barge_in` the
+silence the detector waited for stands in for it, which is none if the talk key ended the turn. What
+is said over Jarvis counts from when the user was done, not from when it could be sent. A barge-in
+starts at a `voice_onset` (or a `barge_in` the
 bench marks) while Jarvis is speaking, and ends when it stops: the state leaves `speaking`.
 """
 
@@ -22,6 +24,8 @@ END_SILENCE_MS = VadSettings().end_silence_s * 1000
 class Turn:
     end_turn_ms: float
     speech_end_ms: float | None = None  # only a bench knows it
+    silence_ms: float = END_SILENCE_MS  # before the end of the turn; old traces do not say
+    cold: bool = False  # it waited for a connection
     first_audio_ms: float | None = None  # received from the server
     first_sound_ms: float | None = None  # handed to the speaker
     tools: list[str] = field(default_factory=list[str])
@@ -32,7 +36,7 @@ class Turn:
             return None
         start = self.speech_end_ms
         if start is None:
-            start = self.end_turn_ms - END_SILENCE_MS
+            start = self.end_turn_ms - self.silence_ms
         return round(at - start, 1)
 
     @property
@@ -61,19 +65,24 @@ def turns(records: Sequence[Record]) -> list[Turn]:
     found: list[Turn] = []
     speech_end: float | None = None
     current: Turn | None = None
+    held: Turn | None = None  # said over Jarvis, and not sent yet
     complete = said_over = False
     for record in records:
         ms, event = record["ms"], record["event"]
         if event == "speech_end":
             speech_end = ms
+        elif event == "voice_onset" and not said_over:
+            speech_end = None  # of something that never became a turn
         elif event == "barge_in_confirmed":
             said_over = True  # what is sent whole next is new
+        elif event == "barge_in_over":
+            held, speech_end = _turn(record, speech_end), None
         elif event == "end_turn" and not said_over and _sent_again(record, current, speech_end):
             continue  # the user has waited since the first time
         elif event == "end_turn":
-            said_over = False
-            current, complete = Turn(ms, speech_end, whole=record.get("whole", False)), False
-            speech_end = None
+            current, held = held or _turn(record, speech_end), None
+            current.whole = record.get("whole", False)
+            speech_end, complete, said_over = None, False, False
             found.append(current)
         elif current is None:
             continue
@@ -91,6 +100,11 @@ def turns(records: Sequence[Record]) -> list[Turn]:
         elif event == "interrupted" and current.first_audio_ms is not None:
             current = None  # later audio belongs to no turn of ours
     return found
+
+
+def _turn(record: Record, speech_end: float | None) -> Turn:
+    silence = record.get("silence_ms", END_SILENCE_MS)
+    return Turn(record["ms"], speech_end, silence, cold=record.get("cold", False))
 
 
 def _sent_again(record: Record, current: Turn | None, speech_end: float | None) -> bool:
@@ -154,6 +168,9 @@ def summary(records: Sequence[Record]) -> dict[str, object]:
     return {
         "turns": len(found),
         "unanswered": sum(t.first_audio_ms is None for t in found),
+        "cold": sum(t.cold for t in found),
+        "lost_frames": max((r.get("lost_frames", 0) for r in records), default=0),
+        "lost_bytes": max((r.get("lost_bytes", 0) for r in records), default=0),
         "speech_end_measured": all(t.speech_end_ms is not None for t in found),
         "to_first_audio_ms": stats([t.to_first_audio_ms for t in found]),
         "to_first_sound_ms": stats([t.to_first_sound_ms for t in found]),
@@ -172,7 +189,12 @@ def describe(result: dict[str, object]) -> str:
         f"onsets over Jarvis dismissed {result['barge_ins_dismissed']}"
     ]
     if not result["speech_end_measured"]:
-        lines.append(f"end of speech estimated as end_turn - {END_SILENCE_MS:.0f} ms")
+        lines.append("end of speech estimated: the detector notices it a little late")
+    if result["cold"]:
+        lines.append(f"{result['cold']} waited for a connection")
+    if result["lost_frames"] or result["lost_bytes"]:
+        lost_s = result["lost_frames"], result["lost_bytes"]
+        lines.append("speech lost: {} microphone frames, {} bytes while offline".format(*lost_s))
     for key, value in result.items():
         if isinstance(value, dict):
             lines.append(

@@ -26,6 +26,7 @@ from jarvis.voice.gemini_live import MODEL
 from rig import ANSWER_TIMEOUT_S, RESULTS, ROOMS, Bench, recordings, until
 from room import Samples
 
+SKIPPED, NOT_STOPPED = "skipped", "Jarvis did not stop"
 FRESH_EVERY = 10  # a new conversation every N questions keeps the prompt, and the quota, small
 
 
@@ -41,14 +42,14 @@ async def ask(bench: Bench, speech: Samples) -> dict[str, Any]:
     return turn_numbers(bench.trace.records[start:])
 
 
-async def barge_in(bench: Bench, question: Samples, cut: Samples) -> bool:
+async def barge_in(bench: Bench, question: Samples, cut: Samples) -> str:
     start = len(bench.trace.records)
     bench.room.say(question)
     if not await until(lambda: bench.seen("first_sound", start), 30):
-        return False
+        return SKIPPED
     await asyncio.sleep(1.0)
     if bench.session.state is not State.SPEAKING:
-        return False  # the answer was over too soon to interrupt
+        return SKIPPED  # the answer was over too soon to interrupt
     bench.trace.mark("barge_in")
     bench.room.say(cut)
     stopped = await until(lambda: bench.session.state is not State.SPEAKING, 8)
@@ -56,7 +57,7 @@ async def barge_in(bench: Bench, question: Samples, cut: Samples) -> bool:
     if not await until(bench.at_rest, ANSWER_TIMEOUT_S):
         bench.trace.mark("timeout")
         bench.session.hush()
-    return stopped
+    return "timed" if stopped else NOT_STOPPED
 
 
 def turn_numbers(records: list[Record]) -> dict[str, Any]:
@@ -91,15 +92,15 @@ async def run(args: argparse.Namespace, trace: Trace, result: dict[str, Any]) ->
         result["latency"] = summary(trace.records)
         cut_from = len(trace.records)
         trace.mark("phase", name="barge_in")
-        tried = 0
+        ended: list[str] = []
         for j in range(args.barge_ins):
             await bench.fresh()
             await bench.ready()
-            timed = await barge_in(bench, speech[j], speech[-1 - j])
-            tried += timed
-            print(f"barge-in {j + 1}: {'timed' if timed else 'skipped'}", flush=True)
+            ended.append(await barge_in(bench, speech[j], speech[-1 - j]))
+            print(f"barge-in {j + 1}: {ended[-1]}", flush=True)
         result["barge_in"] = summary(trace.records[cut_from:])["barge_in_to_silent_ms"]
-        result["barge_ins_skipped"] = args.barge_ins - tried
+        result["barge_ins_skipped"] = ended.count(SKIPPED)
+        result["barge_ins_not_stopped"] = ended.count(NOT_STOPPED)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

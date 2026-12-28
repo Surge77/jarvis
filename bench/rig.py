@@ -25,7 +25,8 @@ import numpy as np
 from fake_pc import FakePc
 from jarvis.audio.devices import AudioStreams, choose, list_devices
 from jarvis.audio.ears import Ears
-from jarvis.audio.echo import EchoMode, make_cleaner
+from jarvis.audio.echo import make_cleaner
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.playback import Playback
 from jarvis.audio.vad import Silero
 from jarvis.audio.whose import Whose
@@ -38,7 +39,7 @@ from jarvis.session.orchestrator import Session
 from jarvis.session.ports import State
 from jarvis.session.settings import SessionSettings
 from jarvis.toolbox import Desk
-from jarvis.trace import SoundWatch, Trace, TracedBackend, TracedObserver, TracedTurns
+from jarvis.trace import SoundWatch, Trace, TracedBackend, TracedObserver, TracedTurns, about_turn
 from jarvis.voice.gemini_live import GeminiLiveBackend, LiveSettings
 from mouth import Mouth
 from room import HEADPHONES, LAPTOP, SPEAKERS, Acoustics, Room, Samples, trimmed
@@ -129,7 +130,8 @@ class Bench:
         )
         echo = EchoMode.CANCEL if acoustics is None or acoustics.echo else EchoMode.OFF
         cleaner = make_cleaner(echo, self.playback)
-        self.ears = ears = Ears(TracedTurns(self.session, trace), cleaner, Silero(), whose=whose)
+        turns = TracedTurns(self.session, trace, lambda: about_turn(self.session, ears, self.talk))
+        self.ears = ears = Ears(turns, cleaner, Silero(), whose=whose)
         watch = SoundWatch(self.playback.render, trace)
         rooms: list[Room | Mouth] = []
 

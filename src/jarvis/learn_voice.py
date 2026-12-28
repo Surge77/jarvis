@@ -10,7 +10,8 @@ from pathlib import Path
 
 from jarvis import my_voice, saved
 from jarvis.audio.devices import AudioDeviceError, AudioStreams
-from jarvis.audio.echo import EchoMode, make_cleaner
+from jarvis.audio.echo import make_cleaner
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.following import pick
 from jarvis.audio.model_files import VOICE, ModelFilesError, fetch, missing
 from jarvis.audio.playback import Playback

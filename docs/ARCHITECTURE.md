@@ -141,6 +141,7 @@ src/jarvis/
   commands.py           what every command but `talk` does
   saved.py              the options `jarvis talk --save` remembers
   windowless.py         `jarvis talk` started by Windows, without a terminal
+  options.py            what `jarvis talk` is told to do
   talk.py               builds the real thing: devices, hotkeys, session, Gemini
   console.py            what `jarvis talk` prints, requests for the key included
   toolbox.py            all tools, and what they work on: project, notes, timers, PC
@@ -176,6 +177,7 @@ src/jarvis/
     devices.py          device selection and streams; the only sounddevice import
     following.py        other devices when these are gone, or not Windows' default any more
     echo.py             echo canceller, half-duplex fallback; the only livekit import
+    echo_mode.py        off, cancel or half-duplex
     playback.py         output queue: duck, flush, and what the canceller must remove
     vad.py              speech detector (Silero) and the onset / end-of-speech rules
     loudness.py         the user's voice or a quieter one in the room, by level

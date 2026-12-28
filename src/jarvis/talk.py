@@ -6,14 +6,13 @@ import asyncio
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 
 from jarvis.app.view import Controls, Everywhere, Place, Watching
 from jarvis.audio.devices import AudioDeviceError, AudioStreams
 from jarvis.audio.ears import Ears, Turns
-from jarvis.audio.echo import EchoMode, make_cleaner
+from jarvis.audio.echo import make_cleaner
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.following import Following, Sound, pick
 from jarvis.audio.model_files import WAKE, default_folder, missing
 from jarvis.audio.playback import Playback
@@ -33,8 +32,8 @@ from jarvis.look import Eye
 from jarvis.my_voice import VoiceError, only_user
 from jarvis.my_voice import default_path as default_voice
 from jarvis.notes import default_path
+from jarvis.options import SetupError, TalkOptions
 from jarvis.platform.hotkey import Hotkey, HotkeyError, held
-from jarvis.platform.keys import HotkeySpec
 from jarvis.platform.rest import locked
 from jarvis.platform.single import alone
 from jarvis.platform.sound import default_devices
@@ -50,31 +49,16 @@ from jarvis.timers import default_path as default_timers
 from jarvis.timers import local_now
 from jarvis.toolbox import Desk
 from jarvis.tools.structure import traverse
-from jarvis.trace import SoundWatch, Trace, TracedBackend, TracedObserver, TracedTurns
+from jarvis.trace import (
+    SoundWatch,
+    Trace,
+    TracedBackend,
+    TracedObserver,
+    TracedTurns,
+    about_turn,
+)
 from jarvis.voice.base import OUT_RATE, VoiceBackend
 from jarvis.voice.gemini_live import GeminiLiveBackend, LiveSettings
-
-
-class SetupError(RuntimeError):
-    """Jarvis cannot start. The message is fit to show the user."""
-
-
-@dataclass(frozen=True)
-class TalkOptions:
-    root: Path
-    key: HotkeySpec
-    approve: HotkeySpec
-    deny: HotkeySpec
-    look: HotkeySpec
-    microphone: str | None = None
-    speaker: str | None = None
-    echo: EchoMode | None = None  # None: decide from the speaker
-    trace: Path | None = None  # write a latency trace here (jarvis.trace)
-    display: bool = True  # if its library is installed
-    wake: bool = False  # "Jarvis" starts a conversation, like the talk key
-    full_access: bool = False  # nothing waits for the approval key
-    unlimited: bool = False  # and nothing on the PC is out of reach; needs full_access
-    in_pictures: bool = False  # whether pictures and recordings of the screen show the display
 
 
 def waiting_for_name() -> Standby:
@@ -113,7 +97,10 @@ async def _talk(options: TalkOptions, eyes: Watching | None, key: str) -> None:
         )
 
     loop = asyncio.get_running_loop()
-    trace = Trace(options.trace) if options.trace else None
+    try:
+        trace = Trace(options.trace) if options.trace else None
+    except OSError as exc:
+        raise SetupError(f"Cannot write the trace {options.trace}: {exc.strerror}.") from exc
     console = Console(options.approve, options.deny)
     shown: Place = console if eyes is None else Everywhere(console, eyes)
     observer: Observer = shown
@@ -183,7 +170,9 @@ async def _talk(options: TalkOptions, eyes: Watching | None, key: str) -> None:
         observer=observer,
         settings=SessionSettings(knows_voice=whose is not None),
     )
-    turns: Turns = session if trace is None else TracedTurns(session, trace)
+    turns: Turns = session
+    if trace is not None:
+        turns = TracedTurns(session, trace, lambda: about_turn(session, ears, conversation))
     render = playback.render if trace is None else SoundWatch(playback.render, trace)
     ears = Ears(turns, make_cleaner(sound.echo, playback), Silero(), whose=whose)
 

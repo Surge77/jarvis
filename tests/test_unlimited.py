@@ -16,13 +16,14 @@ from jarvis.cli import build_parser
 from jarvis.confirm import Confirmer
 from jarvis.gate import Gate
 from jarvis.online import OnlineError
+from jarvis.options import SetupError, TalkOptions
 from jarvis.platform.keys import parse_hotkey
 from jarvis.policy import Decision, PathDeniedError, Policy
 from jarvis.prompt import system_instruction
 from jarvis.second_look import SecondLook, second_look
 from jarvis.session.answer import Answer
 from jarvis.session.dispatch import ToolDispatcher
-from jarvis.talk import SetupError, TalkOptions, _talk  # pyright: ignore[reportPrivateUsage]
+from jarvis.talk import _talk  # pyright: ignore[reportPrivateUsage]
 from jarvis.toolbox import Desk
 from jarvis.tools.base import Capability, ToolError
 from jarvis.voice.base import ToolCall
@@ -176,6 +177,19 @@ async def test_it_goes_on_without_a_second_look_and_says_so_in_the_log(tmp_path:
 
     said, entry = await admitted(tmp_path, nobody, after_reading=True)
     assert said is None and entry["second look"] == "none"
+
+
+async def test_a_trace_that_cannot_be_written_is_explained(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def nothing(*_: object) -> None: ...
+
+    monkeypatch.setattr("jarvis.talk.pick", nothing)
+    monkeypatch.setattr("jarvis.talk.only_user", nothing)
+    key = parse_hotkey("ctrl+f8")
+    options = TalkOptions(tmp_path, key, key, key, key, trace=tmp_path)  # a folder
+    with pytest.raises(SetupError, match="Cannot write the trace"):
+        await _talk(options, None, "k")
 
 
 async def test_it_must_know_the_voice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

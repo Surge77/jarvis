@@ -4,12 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from jarvis.audio.following import Sound
-
-if TYPE_CHECKING:
-    from jarvis.talk import TalkOptions
+from jarvis.options import TalkOptions
 
 _FULL = "Full access: Jarvis acts without asking. Everything it does is in the log."
 _UNLIMITED = """\

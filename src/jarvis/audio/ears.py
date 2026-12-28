@@ -20,10 +20,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-import numpy as np
-
 from jarvis.audio.echo import MIC_FRAME_BYTES, Cleaner
-from jarvis.audio.loudness import Loudness, level_db
+from jarvis.audio.loudness import Loudness, energy, level_db, relative_db
 from jarvis.audio.vad import WINDOW_BYTES, WINDOW_S, Edge, Endpointer, SpeechModel, VadSettings
 from jarvis.audio.whose import Whose
 from jarvis.session.ports import Onset
@@ -97,6 +95,7 @@ class Ears:
         self._unsure = False  # not over Jarvis, and maybe not the user's
         self._understood = turns.understood
         self._spoken_s = 0.0
+        self.quiet_s = 0.0  # since the last window of speech: how long a turn has been over
         self._after_name_s = 0.0  # speech since the wake word
         self._mic = self._kept = 0.0  # energy since the onset over Jarvis: heard, and left by echo
 
@@ -123,11 +122,11 @@ class Ears:
         if clean is None:  # half-duplex, and Jarvis has the floor
             await self.finish()
             return
-        energy = (_energy(frame), _energy(clean))
-        self._energy.append(energy)
+        heard = (energy(frame), energy(clean))
+        self._energy.append(heard)
         if self._over_jarvis:
-            self._mic += energy[0]
-            self._kept += energy[1]
+            self._mic += heard[0]
+            self._kept += heard[1]
         self._partial += clean
         while len(self._partial) >= WINDOW_BYTES:
             window = bytes(self._partial[:WINDOW_BYTES])
@@ -182,6 +181,8 @@ class Ears:
         speech = probability >= self._vad.stop_probability
         if not self._loudness.passes(level_db(window), speech=speech, talking=self.talking):
             probability = 0.0  # somebody else, farther away
+        user = probability >= self._vad.stop_probability
+        self.quiet_s = 0.0 if user else self.quiet_s + WINDOW_S
         edge = self._endpointer.feed(probability)
         if edge is Edge.ONSET:
             self._start(self._turns.voice_onset(sure=self._whose is None))
@@ -271,7 +272,7 @@ class Ears:
         clear = (
             self._cleaner.settled
             and self._spoken_s >= rule.short_s
-            and _db(self._kept, self._mic) >= rule.kept_db
+            and relative_db(self._kept, self._mic) >= rule.kept_db
         )
         return (clear or self._spoken_s >= rule.long_s) and self._loudness.like_user()
 
@@ -284,15 +285,3 @@ class Ears:
             self._turns.finish_barge_in(said)
         else:  # Jarvis's echo, a cough, or somebody else
             self._turns.dismiss_barge_in()
-
-
-def _energy(pcm: bytes) -> float:
-    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
-    return float(np.dot(samples, samples))
-
-
-def _db(part: float, whole: float) -> float:
-    """`part` relative to `whole`; 0 dB when there was nothing to measure."""
-    if whole <= 0:
-        return 0.0
-    return 10 * math.log10(max(part, 1e-9) / whole)

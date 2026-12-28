@@ -32,6 +32,11 @@ must not leak what was said or read.
   Simulated rooms (headphones, speakers) take the devices out of the number; a real voice in a
   real room is measured with `jarvis talk --trace`.
 
+- Added on 2026-12-28: the trace says how long the silence before each end of a turn was, and that is subtracted: none
+  after the talk key, 1 s after the wake word. What is said over Jarvis counts from when it was over, not from when it
+  could be sent. The detector itself notices a silence a little late, so a live number is still an estimate. The
+  committed runs give the same numbers as before.
+
 ## Consequences
 
 - The bench numbers include the 0.4 s end silence and every network hop: they are what a user

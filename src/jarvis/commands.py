@@ -1,23 +1,23 @@
-"""What the `jarvis` commands other than `talk` do. Each returns the exit code."""
+"""What the `jarvis` commands other than `talk` do. Each returns the exit code.
+
+What has to do with sound takes long to load, so only the commands that need it do so.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from importlib.util import find_spec
 from pathlib import Path
 
 from jarvis import projects, saved
-from jarvis.audio.devices import list_devices
-from jarvis.audio.model_files import WAKE, ModelFilesError, fetch
 from jarvis.audit import AuditError, entries, verify
 from jarvis.console import visible
-from jarvis.latency import describe, summary
 from jarvis.notes import Notes, NotesError
 from jarvis.platform import admin as administrator
 from jarvis.platform import startup
 from jarvis.prompt import TITLES
-from jarvis.trace import read_trace
 
 _LAST = 30  # lines of the log shown
 _TELLING = ("shown", "args", "project", "size")  # what a line of the log is about, best first
@@ -33,6 +33,8 @@ def folder_named(text: str) -> Path:
 
 
 def print_devices() -> int:
+    from jarvis.audio.devices import list_devices
+
     for title, is_input in (("Microphones", True), ("Speakers", False)):
         print(title)
         for device in list_devices():
@@ -98,11 +100,24 @@ def print_audit(path: Path, *, check: bool) -> int:
     return 1 if report.problems else 0
 
 
-def fetch_wake_word(folder: Path) -> int:
-    print(WAKE.licence)
+def change_voice(change: str | None) -> int:
+    from jarvis import learn_voice, my_voice
+    from jarvis.audio.model_files import default_folder
+
+    voice = my_voice.default_path()
+    if change == "learn":
+        return learn_voice.learn_command(voice, default_folder(os.environ), saved.default_path())
+    return learn_voice.forget_command(voice) if change else learn_voice.print_voice(voice)
+
+
+def fetch_wake_word() -> int:
+    from jarvis.audio import model_files
+
+    folder = model_files.default_folder(os.environ)
+    print(model_files.WAKE.licence)
     try:
-        fetch(folder, print, WAKE)
-    except ModelFilesError as exc:
+        model_files.fetch(folder, print, model_files.WAKE)
+    except model_files.ModelFilesError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
     print(f"They are in {folder}. Now: jarvis talk --wake")
@@ -110,9 +125,12 @@ def fetch_wake_word(folder: Path) -> int:
 
 
 def print_latency(path: Path) -> int:
+    from jarvis.latency import describe, summary
+    from jarvis.trace import read_trace
+
     try:
         records = read_trace(path)
-    except (OSError, ValueError) as exc:  # json.JSONDecodeError is a ValueError
+    except (OSError, ValueError) as exc:  # not a trace
         print(f"jarvis: cannot read {path}: {exc}", file=sys.stderr)
         return 1
     print(describe(summary(records)))

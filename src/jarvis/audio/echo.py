@@ -8,11 +8,11 @@ fallback that always works). This is the only module that imports `livekit`.
 from __future__ import annotations
 
 import logging
-from enum import StrEnum
 from typing import Protocol
 
 from livekit import rtc
 
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.loudness import level_db
 from jarvis.audio.playback import Playback
 from jarvis.voice.base import IN_RATE, OUT_RATE
@@ -26,12 +26,6 @@ _DELAY_HINT_MS = 50
 LEARNS_S = 1.0  # of Jarvis's voice, before the canceller knows the room
 _AUDIBLE_DB = 40.0
 ROOM_TAIL_S = 0.25  # half-duplex: speech still rings in the room after the speaker stops
-
-
-class EchoMode(StrEnum):
-    OFF = "off"
-    CANCEL = "cancel"
-    HALF_DUPLEX = "half-duplex"
 
 
 class Cleaner(Protocol):

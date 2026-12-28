@@ -5,23 +5,26 @@ from __future__ import annotations
 import argparse
 import io
 import logging
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jarvis import commands, learn_voice, my_voice, projects, saved
-from jarvis.app.start import start
-from jarvis.audio.echo import EchoMode
-from jarvis.audio.model_files import default_folder
+from jarvis import commands, projects, saved
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audit import default_path as default_log
 from jarvis.browser import setup as browser_setup
 from jarvis.notes import Notes, default_path
+from jarvis.options import SetupError, TalkOptions
 from jarvis.platform.keys import HotkeySpec, parse_hotkey
-from jarvis.talk import SetupError, TalkOptions
 
 DEFAULT_KEY, DEFAULT_LOOK = "Ctrl+Alt+A", "Ctrl+Alt+L"
 DEFAULT_APPROVE, DEFAULT_DENY = "Ctrl+Alt+Y", "Ctrl+Alt+N"
+
+
+def start(options: TalkOptions) -> None:
+    from jarvis.app.start import start as begin  # a second of loading, for this command only
+
+    begin(options)
 
 
 def _hotkey(text: str) -> HotkeySpec:
@@ -183,16 +186,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "audit":
         return commands.print_audit(default_log(), check=args.check == "verify")
     if args.command == "voice":
-        voice = my_voice.default_path()
-        if args.change == "learn":
-            models = default_folder(os.environ)
-            return learn_voice.learn_command(voice, models, saved.default_path())
-        forget = args.change == "forget"
-        return learn_voice.forget_command(voice) if forget else learn_voice.print_voice(voice)
+        return commands.change_voice(args.change)
     if args.command == "browser":
         return browser_setup.set_up(browser_setup.default_folder())
     if args.command == "wake":
-        return commands.fetch_wake_word(default_folder(os.environ))
+        return commands.fetch_wake_word()
     return commands.print_latency(args.trace)
 
 

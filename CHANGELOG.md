@@ -41,6 +41,9 @@ All notable changes to this project are recorded here. The format follows
   are told to ask again. ADR-0053.
 - Several things said over Jarvis while it is about to answer are answered together, not one by one.
 - "Hey Jarvis" is ignored while the PC is locked, and locking it ends a conversation.
+- `jarvis notes`, `audit`, `projects`, `settings` and `startup` answer in a third of the time.
+- A latency trace says which turns waited for a connection, whether speech was lost, and how each turn ended. What is
+  said over Jarvis is timed from when the user was done. Other files are refused with a reason.
 
 ### Security
 

@@ -7,7 +7,7 @@ import pytest
 
 from jarvis.audio import following
 from jarvis.audio.devices import AudioDeviceError, Device
-from jarvis.audio.echo import EchoMode
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.following import Following, Sound, pick
 
 LAPTOP = Sound(Device(0, "Array", True, True), Device(1, "Speakers", False, True), EchoMode.CANCEL)

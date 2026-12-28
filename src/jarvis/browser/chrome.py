@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.browser.page import Page, asks, read_page
+from jarvis.browser.reading import clean
 from jarvis.mcp import Answer, McpError, McpServer
 from jarvis.pc import PcError
-from jarvis.redact import redact
 
 TOKEN = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"  # noqa: S105 - the name of the variable
 CLI = Path("node_modules") / "@playwright" / "mcp" / "cli.js"
@@ -99,5 +99,5 @@ class Chrome:
 
 def _checked(answer: Answer) -> str:
     if answer.error:
-        raise BrowserError(redact(answer.text).text[:600])
+        raise BrowserError(clean(answer.text)[:600])
     return answer.text

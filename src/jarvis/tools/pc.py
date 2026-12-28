@@ -11,6 +11,7 @@ from jarvis.pc import MediaKey, Pc, PcError, Volume
 from jarvis.projects import Projects
 from jarvis.timers import Timers, local_now
 from jarvis.tools.base import Capability, ToolError, ToolResult
+from jarvis.tools.repeat import Repeat
 
 _A_DAY = 24 * 60
 
@@ -82,8 +83,14 @@ class Sound:
     def __init__(self, pc: Pc, announce: Callable[[str], None]) -> None:
         self._pc = pc
         self._announce = announce
+        self._repeat = Repeat()
+        self._said = ToolResult("")
 
     async def run(self, args: Mapping[str, Any]) -> ToolResult:
+        # A second play_pause undoes the first. "Next" may well be meant twice.
+        once = args.get("media") == MediaKey.PLAY_PAUSE or args.get("change") is not None
+        if once and self._repeat.is_one(repr(sorted(args.items()))):
+            return self._said
         media, mute = args.get("media"), args.get("mute")
         level, change = _whole(args, "volume"), _whole(args, "change")
         if media is not None and media not in list(MediaKey):
@@ -104,7 +111,9 @@ class Sound:
                 self._announce(" ".join(done))
             raise ToolError(" ".join([*done, str(exc)])) from exc
         self._announce(" ".join(done))
-        return ToolResult(" ".join(done), untrusted=False)
+        self._repeat.done(repr(sorted(args.items())))
+        self._said = ToolResult(" ".join(done), untrusted=False)
+        return self._said
 
     def _set(self, level: int | None, change: int | None, mute: bool | None) -> str:
         if change is not None:

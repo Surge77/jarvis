@@ -32,7 +32,21 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github token", re.compile(r"\b(?:gh[pousr]_[0-9A-Za-z]{36,}|github_pat_[0-9A-Za-z_]{40,})")),
     ("aws access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("openai/anthropic key", re.compile(r"\bsk-(?:ant-|proj-)?[0-9A-Za-z_\-]{20,}")),
-    ("slack token", re.compile(r"\bxox[abpors]-[0-9A-Za-z-]{10,}")),
+    ("slack token", re.compile(r"\b(?:xox[abpors]|xapp)-[0-9A-Za-z-]{10,}")),
+    ("slack webhook", re.compile(r"\bhooks\.slack\.com/services/[0-9A-Za-z/]{20,}")),
+    ("gitlab token", re.compile(r"\bglpat-[0-9A-Za-z_\-]{20,}")),
+    ("stripe key", re.compile(r"\b(?:[rs]k_(?:live|test)|whsec)_[0-9A-Za-z]{16,}")),
+    ("npm token", re.compile(r"\bnpm_[0-9A-Za-z]{36,}")),
+    ("hugging face token", re.compile(r"\bhf_[0-9A-Za-z]{30,}")),
+    ("google oauth secret", re.compile(r"\b(?:GOCSPX-|ya29\.)[0-9A-Za-z_\-]{20,}")),
+    ("sendgrid key", re.compile(r"\bSG\.[0-9A-Za-z_\-]{16,}\.[0-9A-Za-z_\-]{16,}")),
+    ("tavily key", re.compile(r"\btvly-[0-9A-Za-z_\-]{20,}")),
+    ("azure key", re.compile(r"\b(?:Account|SharedAccess)Key=[0-9A-Za-z+/]{30,}={0,2}")),
+    # With a digit somewhere, or it is a word: "bearer authentication-with-certificates".
+    (
+        "bearer token",
+        re.compile(r"(?i)\bbearer[ \t]+(?=[a-z_.~+/\-]{0,200}\d)[\w.~+/\-]{16,}={0,2}"),
+    ),
     # Not \b: after each "-" of a planted "eyJ-eyJ-..." it would search to the end again.
     (
         "jwt",
@@ -58,7 +72,17 @@ _ASSIGNMENT = re.compile(
     r"""(?:(?P<q>["'])(?P<qv>[^"'\n]{8,4096})(?P=q)"""
     r"""|(?P<uv>[^\s"'()\[\]{},;]{8,4096})(?=[ \t]*(?:[,}""" + _ENDS + r"""]|\#|$)))"""
 )
-_SECRET_NAME = re.compile(r"secret|token|password|passwd|api[_\-]?key|private[_\-]?key", re.I)
+_SECRET_NAME = re.compile(
+    r"secret|token(?!i[sz])|password|passwd|api[_\-]?key|private[_\-]?key", re.I
+)
+# In code the name need not begin the line: `const apiKey: string = "..."`, `f(password="...")`,
+# `os.environ["API_KEY"] = "..."`. So this starts from the value, and looks back for the name.
+_QUOTED_VALUE = re.compile(r"""=[ \t]*(?P<q>["'`])(?P<v>[^"'`\n]{8,4096})(?P=q)""")
+# Read backwards, so that it can only begin in one place and stays quick: type, colon, name.
+_NAME_BEFORE = re.compile(
+    r"""[ \t]{0,8}(?:[\w.<>\[\]|? ]{1,40}:)?[ \t]{0,8}\]?["']?(?P<key>[\w.\-]{1,64})"""
+)
+_LOOK_BACK = 130  # characters: as much as `_NAME_BEFORE` can use
 
 
 @dataclass(frozen=True)
@@ -88,4 +112,15 @@ def redact(text: str) -> Redaction:
         return f"{match.group('pre')}{quote}{REDACTED}{quote}"
 
     text = _ASSIGNMENT.sub(assignment, text)
+
+    def value(match: re.Match[str]) -> str:
+        at = match.start()
+        before = match.string[max(0, at - _LOOK_BACK) : at].rpartition("\n")[2]
+        name = _NAME_BEFORE.match(before[::-1])
+        if name is None or not _SECRET_NAME.search(name["key"][::-1]) or match["v"] == REDACTED:
+            return match.group()
+        found.append("secret-named assignment")
+        return match.group().replace(match["v"], REDACTED)
+
+    text = _QUOTED_VALUE.sub(value, text)
     return Redaction(text=text, found=tuple(found))

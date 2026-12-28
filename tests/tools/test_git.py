@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 from jarvis.policy import Policy
-from jarvis.tools.git import GitStatus, risky_repo_keys, summarize
+from jarvis.tokens import estimate_tokens
+from jarvis.tools.git import GitStatus, risky_repo_keys
+from jarvis.tools.git_summary import MAX_TOKENS, summarize
 
 GIT = shutil.which("git")
 needs_git = pytest.mark.skipif(GIT is None, reason="git not installed")
@@ -21,12 +23,12 @@ def repo(tmp_path: Path) -> Path:
 
 def test_summarize_groups_changes_and_hides_secrets() -> None:
     porcelain = (
-        "## main...origin/main [ahead 1]\n"
-        " M src/app.py\n"
-        "M  src/staged.py\n"
-        "?? new.py\n"
-        "?? .env\n"
-        "R  old.py -> renamed.py\n"
+        "## main...origin/main [ahead 1]\0"
+        " M src/app.py\0"
+        "M  src/staged.py\0"
+        "?? new.py\0"
+        "?? .env\0"
+        "R  renamed.py\0old.py\0"
     )
     text = summarize(porcelain)
     assert "branch: main" in text
@@ -34,14 +36,15 @@ def test_summarize_groups_changes_and_hides_secrets() -> None:
     assert "staged: src/staged.py, renamed.py" in text
     assert "untracked: new.py" in text
     assert ".env" not in text
+    assert "old.py" not in text
 
 
 def test_summarize_clean_tree() -> None:
-    assert summarize("## main\n") == "branch: main\nworking tree clean"
+    assert summarize("## main\0") == "branch: main\nworking tree clean"
 
 
 def test_summarize_repository_with_no_commits() -> None:
-    assert summarize("## No commits yet on main\n").startswith("branch: main")
+    assert summarize("## No commits yet on main\0").startswith("branch: main")
 
 
 @needs_git
@@ -59,9 +62,13 @@ async def test_git_status_outside_a_repository_reports_an_error(tmp_path: Path) 
     assert result.error
 
 
-def _set(repo: Path, key: str, value: str) -> None:
+def _git(repo: Path, *args: str) -> None:
     assert GIT is not None
-    subprocess.run([GIT, "config", key, value], cwd=repo, check=True)  # noqa: S603
+    subprocess.run([GIT, *args], cwd=repo, check=True)  # noqa: S603
+
+
+def _set(repo: Path, key: str, value: str) -> None:
+    _git(repo, "config", key, value)
 
 
 @needs_git
@@ -85,6 +92,7 @@ async def test_repo_config_that_runs_a_program_is_refused_and_never_runs(
     ("key", "value"),
     [
         ("filter.evil.clean", "sh evil.sh"),
+        ("filter..clean", "sh evil.sh"),
         ("diff.evil.textconv", "sh evil.sh"),
         ("include.path", "../shared.gitconfig"),
         ("core.pager", "sh evil.sh"),
@@ -119,3 +127,45 @@ async def test_unicode_line_separator_in_a_filter_name_is_still_refused(repo: Pa
     _set(repo, "filter.a\u2028b.clean", "sh evil.sh")
     result = await GitStatus(Policy(repo)).run({})
     assert result.error
+
+
+def test_a_file_can_be_staged_and_changed_again() -> None:
+    text = summarize("## main\0MM b.py\0")
+    assert "staged: b.py" in text
+    assert "modified: b.py" in text
+
+
+@pytest.mark.parametrize("code", ["UU", "AA", "DU"])
+def test_a_conflict_is_not_called_staged(code: str) -> None:
+    assert summarize(f"## main\0{code} a.py\0") == "branch: main\nin conflict: a.py"
+
+
+def test_a_file_that_was_a_secret_before_it_was_renamed_stays_hidden() -> None:
+    assert summarize("## main\0R  notes.txt\0.env\0") == "branch: main\nworking tree clean"
+
+
+def test_a_new_project_with_thousands_of_files_does_not_fill_the_conversation() -> None:
+    text = summarize("## main\0" + "".join(f"?? src/module{n}.py\0" for n in range(6000)))
+    assert "src/module0.py" in text
+    assert "and 5980 more" in text
+    assert len(text) < 1_000
+    long = summarize("## main\0" + "".join(f"?? {'1' * 200}{n}\0" for n in range(6000)))
+    assert estimate_tokens(long) < MAX_TOKENS + 50
+
+
+@needs_git
+async def test_names_in_other_scripts_are_readable(repo: Path) -> None:
+    (repo / "हिसाब.py").write_text("")
+    assert "हिसाब.py" in (await GitStatus(Policy(repo)).run({})).output
+
+
+@needs_git
+async def test_only_the_project_is_listed_not_what_lies_beside_it(repo: Path) -> None:
+    project = repo / "apps" / "shop"
+    project.mkdir(parents=True)
+    (project / "cart.py").write_text("")
+    assert "this whole folder" in (await GitStatus(Policy(project)).run({})).output
+    _git(repo, "add", "apps")
+    output = (await GitStatus(Policy(project)).run({})).output
+    assert "staged: cart.py" in output
+    assert "a.py" not in output

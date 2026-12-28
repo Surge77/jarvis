@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from jarvis.platform import processes
 from jarvis.policy import Policy
+from jarvis.programs import find_program
 from jarvis.redact import redact
 from jarvis.tools.base import Capability, ToolError, ToolResult
 from jarvis.tools.environment import for_others
@@ -171,5 +171,5 @@ def _powershell() -> list[str]:
     """The newer one if the user has it: it knows && and ||."""
     system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
     old = system / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    program = shutil.which("pwsh") or str(old)
+    program = find_program("pwsh") or str(old)
     return [program, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]

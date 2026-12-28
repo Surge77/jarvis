@@ -16,6 +16,7 @@ from typing import Any
 
 from jarvis.mcp import McpError, McpServer
 from jarvis.pc import PcError
+from jarvis.programs import find_program
 
 TOKEN = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"  # noqa: S105 - the name of the variable
 CLI = Path("node_modules") / "@playwright" / "mcp" / "cli.js"
@@ -47,7 +48,7 @@ def read_page(answer: str) -> Page:
 
 class Chrome:
     def __init__(self, folder: Path, token: str, open_chrome: Callable[[], None]) -> None:
-        node = shutil.which("node") or "node"
+        node = find_program("node") or "node"
         more = ("--extension", "--snapshot-mode", "none", "--codegen", "none")
         ours = ("--session-name", "Jarvis", "--output-dir", str(folder / "output"))
         command = [node, str(folder / CLI), *more, *ours]

@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from jarvis.platform import processes
+from jarvis.programs import find_program
 from jarvis.tools.environment import for_others
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ class Job:
 
 def installed() -> Sequence[str] | None:
     """The command that starts it. Not one installed as a batch file, which needs a shell."""
-    found = shutil.which("claude")
+    found = find_program("claude")
     return (found,) if found and found.lower().endswith(".exe") else None
 
 

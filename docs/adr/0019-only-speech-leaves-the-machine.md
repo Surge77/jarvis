@@ -23,6 +23,9 @@ short cuts people off mid-thought.
   soon as the server notices. So ending too early costs a moment of quiet speech, not a lost
   sentence, and the threshold can be short.
 
+- Added on 2026-12-28: a turn also ends after **60 s**, and what goes on after it is not sent until there has been a
+  silence. A television never stops talking, and all of it was sent, for as long as the microphone was open.
+
 ## Consequences
 
 - Background noise, typing and silence stay on the machine. Other people talking do not: the

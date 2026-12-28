@@ -36,6 +36,25 @@ def test_a_soft_syllable_keeps_the_turn_going() -> None:
     assert edges([0.9] * 10 + [0.4] * 30) == [(2, Edge.ONSET)]  # 0.4 would not start one
 
 
+def test_an_utterance_without_an_end_is_ended_and_the_rest_ignored() -> None:
+    settings = VadSettings(longest_s=30 * WINDOW_S)
+    talk, quiet = [0.9], [0.0] * 12
+    found = edges(talk * 300 + quiet + talk * 5 + quiet, settings)
+
+    assert [edge for _, edge in found] == [Edge.ONSET, Edge.END, Edge.ONSET, Edge.END]
+    assert found[1][0] == 32
+    assert found[2][0] == 314  # after a silence, it is somebody talking again
+
+
+def test_the_key_gives_the_floor_back_after_one_that_was_too_long() -> None:
+    endpointer = Endpointer(VadSettings(longest_s=30 * WINDOW_S))
+    for _ in range(100):
+        endpointer.feed(0.9)
+    assert not endpointer.talking
+    endpointer.reset()
+    assert [endpointer.feed(0.9) for _ in range(3)][-1] is Edge.ONSET
+
+
 def test_reset_forgets_an_utterance_under_way() -> None:
     endpointer = Endpointer()
     for _ in range(5):

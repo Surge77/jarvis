@@ -5,7 +5,7 @@ from __future__ import annotations
 from ears_rig import Gate, Turns, hear, make
 from jarvis.audio.ears import Ears
 from jarvis.audio.echo import MIC_FRAME_BYTES
-from jarvis.audio.vad import WINDOW_BYTES
+from jarvis.audio.vad import WINDOW_BYTES, WINDOW_S
 from jarvis.session.ports import Onset
 
 
@@ -43,6 +43,19 @@ async def test_the_next_utterance_starts_clean() -> None:
     await hear(ears, 80, 3)
     assert turns.log == ["onset", "end", "onset"]
     assert turns.audio.count(80) == WINDOW_BYTES * 3
+
+
+async def test_a_television_is_not_sent_for_ever() -> None:
+    ears, turns = make()
+    minute = round(60 / WINDOW_S)
+    await hear(ears, 90, 2 * minute)
+    assert turns.log == ["onset", "end"]
+    assert len(turns.audio) <= WINDOW_BYTES * (minute + 9)
+    assert not ears.has_turn  # so the microphone closes after a while
+
+    await hear(ears, 1, 12)
+    await hear(ears, 90, 3)
+    assert turns.log == ["onset", "end", "onset"]
 
 
 async def test_finishing_by_hand_ends_the_turn_once() -> None:

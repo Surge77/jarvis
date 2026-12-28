@@ -42,6 +42,9 @@ All notable changes to this project are recorded here. The format follows
 - "Close Chrome" could close a different app. The model repeats a call that has worked, and the
   second one found the next closest name, for example Google Chrome Dev. A name now goes on meaning the
   app that was just closed, and never an app that is not the one meant.
+- A television or people who never stop talking kept a turn open for ever, and all of it was sent. A turn ends after a
+  minute now, and what goes on after it is not sent until there has been a silence.
+- Jarvis's voice stops without a click.
 - With Google Chrome and Google Chrome Dev both open, the one in front was closed: both are
   `chrome.exe`.
 - "Notepad++" and "Notepad" are two different names.

@@ -17,7 +17,8 @@ from jarvis.tools.base import Capability, ToolError, ToolResult
 from jarvis.tools.repeat import Repeat
 
 MAX_CHARS = 2_000
-_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\]")
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)  # localhost:3000 has none
+_HOST = re.compile(r"[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|\[[0-9a-f:.]+\]")
 _SAFE = "/?:@!$&'()*+,;=~-._%"  # what may stand in a path, query or fragment as it is
 
 
@@ -28,6 +29,7 @@ class OpenLink:
         "nothing opens until they press the approval key; a spoken yes does not count."
     )
     capability = Capability.NETWORK
+    final = True
     parameters: Mapping[str, Any] = {
         "type": "object",
         "properties": {"url": {"type": "string", "description": "The full address, with https://"}},
@@ -66,9 +68,9 @@ def address(url: object) -> str:
     if "\\" in url or any(c.isspace() or not c.isprintable() for c in url):
         raise ToolError("The address contains characters that do not belong in one.")
     try:
-        parts = urlsplit(url if "://" in url else f"https://{url}")
+        parts = urlsplit(url if _SCHEME.match(url) else f"https://{url}")
         host, port = parts.hostname or "", parts.port
-        host = f"[{host}]" if ":" in host else host.encode("idna").decode()
+        host = f"[{host}]" if ":" in host else host.encode("idna").decode().removesuffix(".")
     except ValueError as exc:  # UnicodeError is one
         raise ToolError("That is not a valid web address.") from exc
     if parts.scheme not in ("http", "https"):

@@ -5,9 +5,8 @@ its turn has ended (spike C), so Jarvis does: a new user turn abandons pending r
 abandoned run answers with a SILENT result, so the model learns the call ended without starting to
 talk about work the user already moved on from. Calls the server itself withdraws get no answer.
 
-A CONTROL call that has started is not cut off, because its effect cannot be: "open the calculator,
-please" once opened two, when the pause made "please" a turn of its own (ADR-0028). A WRITE call is
-over in the moment it starts, so there is nothing to cut off.
+What Windows carries out is not cut off once it has started, because its effect cannot be: "open the
+calculator, please" once opened two, when the pause made "please" a turn of its own (ADR-0028).
 
 When the model asks for several things in one turn, it gets the results as one thing to answer: all
 but the last are SILENT (ADR-0033). Else it answers each, without knowing the others.
@@ -31,7 +30,7 @@ from jarvis.redact import redact
 from jarvis.session.answer import Answer
 from jarvis.session.batch import Batch
 from jarvis.session.untrusted import label
-from jarvis.tools.base import Capability, Slow, Tool, ToolError, ToolRegistry
+from jarvis.tools.base import Slow, Tool, ToolError, ToolRegistry, goes_on
 from jarvis.voice.base import Picture, Reply, ToolCall
 
 log = logging.getLogger(__name__)
@@ -211,25 +210,27 @@ class ToolDispatcher:
         call = run.call
         tool = self._registry.get(call.name)
         if tool is None:
+            self._gate.turned_away(call, "no such tool")
             return {"error": f"There is no tool called {call.name!r}."}
         try:
             tainted = self._tainted or self._saw_screen()
             decision = self._gate.decide(tool, call.args, tainted=tainted)
         except ToolError as exc:
+            self._gate.turned_away(call, "made no sense", tool)
             return {"error": str(exc)}
         if decision is Decision.ASK:
             asked = [r for r in self._runs.values() if r.asked and not (r.abandoned or r.withdrawn)]
             run.project = self._gate.project
             what = (call.name, call.args, run.project)
             for same in (r for r in asked if (r.call.name, r.call.args, r.project) == what):
+                self._gate.turned_away(call, "repeated", tool)
                 if same.refusal is not None:
                     return {"error": same.refusal}
                 return WAITING if same.waiting else RUNNING
-            others = [r for r in asked if r.waiting]
             run.asked = run.waiting = True
             run.batch.leave(call.call_id)  # the user may take a minute: the others do not wait
-            for other in others:
-                if other.turn < run.turn:  # what they said since replaces it
+            for other in asked:
+                if other.waiting and other.turn < run.turn:  # what they said since replaces it
                     other.drop()
         try:
             refusal = await self._gate.admit(
@@ -247,7 +248,7 @@ class ToolDispatcher:
         if refusal is not None:
             run.refusal = refusal
             return {"error": refusal}
-        run.acting = tool.capability in (Capability.CONTROL, Capability.SYSTEM)
+        run.acting = goes_on(tool)
         return await self._run(run, tool)
 
     def _tell_it_waits(self, run: _Run) -> None:

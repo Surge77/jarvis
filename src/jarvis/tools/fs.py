@@ -11,6 +11,8 @@ words.
 
 from __future__ import annotations
 
+import asyncio
+import codecs
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -59,28 +61,30 @@ class ListDir:
             return ToolResult(str(exc), untrusted=False, error=True)
         if not target.is_dir():
             return ToolResult(f"{args.get('path')!r} is not a directory", False, error=True)
-        lines: list[str] = []
-        room = PIECE_TOKENS
         try:
-            with os.scandir(target) as listing:  # does not follow links, wherever they lead
-                entries = sorted(
-                    listing, key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower())
-                )
+            names = await asyncio.to_thread(_names, self._policy, target)
         except OSError as exc:
             return ToolResult(
                 f"cannot list {args.get('path')!r}: {exc.strerror}", False, error=True
             )
-        for entry in entries:
-            try:
-                self._policy.resolve(entry.path)
-            except PathDeniedError:
-                continue  # never even reveal the names of sensitive files
-            lines.append(entry.name + ("/" if entry.is_dir() else ""))
-            room -= estimate_tokens(entry.name) + 1
-            if len(lines) == MAX_LIST_ENTRIES or room <= 0:
-                lines.append(f"... (cut after {len(lines)} of {len(entries)} entries)")
+        lines: list[str] = []
+        room = PIECE_TOKENS
+        for name in names[:MAX_LIST_ENTRIES]:
+            if room <= 0:
                 break
+            lines.append(name)
+            room -= estimate_tokens(name) + 1
+        if len(lines) < len(names):
+            lines.append(f"... (cut after {len(lines)} of {len(names)} entries)")
         return ToolResult("\n".join(lines) or "(empty)")
+
+
+def _names(policy: Policy, folder: Path) -> list[str]:
+    """Folders first. Not even the number of the others may give sensitive files away."""
+    with os.scandir(folder) as listing:  # does not follow links, wherever they lead
+        entries = policy.tellable(folder, listing)
+    entries.sort(key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
+    return [entry.name + ("/" if entry.is_dir() else "") for entry in entries]
 
 
 class ReadFile:
@@ -104,6 +108,21 @@ class ReadFile:
 
     def __init__(self, policy: Policy) -> None:
         self._policy = policy
+        # The last file, without its secrets: a long one is read in many pieces, and redacting it
+        # takes longer than all the rest.
+        self._last: tuple[tuple[Path, int, int], tuple[list[str], bool]] | None = None
+
+    def _load(self, target: Path) -> tuple[list[str], bool] | None:
+        about = target.stat()
+        version = (target, about.st_mtime_ns, about.st_size)
+        if (last := self._last) is not None and last[0] == version:
+            return last[1]
+        if (loaded := load(target)) is None:
+            return None
+        text, cut = loaded
+        lines = clean_lines(text, cut=cut)
+        self._last = (version, (lines, cut))
+        return lines, cut
 
     async def run(self, args: Mapping[str, Any]) -> ToolResult:
         try:
@@ -116,27 +135,27 @@ class ReadFile:
         if not target.is_file():
             return ToolResult(f"{path!r} is not a file", False, error=True)
         try:
-            loaded = load(target)
+            loaded = await asyncio.to_thread(self._load, target)
         except OSError as exc:
             return ToolResult(f"cannot read {path!r}: {exc.strerror}", False, error=True)
         if loaded is None:
             return ToolResult(f"{path!r} looks binary; not read", False, error=True)
-        text, cut = loaded
-        lines = clean_lines(text, cut=cut)
+        lines, cut = loaded
         if not lines:
             return ToolResult("(empty file)", untrusted=False)
-        about, most = list[str](), len(lines)
-        if cut:
-            about.append(f"only the first {MAX_FILE_BYTES // 1000} kB of this file can be read")
+        only = f"only the first {MAX_FILE_BYTES // 1000} kB of this file can be read"
+        about, most = [only] if cut else [], len(lines)
+        but = f"; {only}" if cut else ""
         if find is not None:
             matches = [n for n, line in enumerate(lines, 1) if find in line.lower() and n >= start]
             if not matches:
                 where = f" from line {start}" if start > 1 else ""
-                return ToolResult(f"{path!r} does not contain that text{where}", False, error=True)
+                said = f"{path!r} does not contain that text{where}{but}"
+                return ToolResult(said, False, error=True)
             about.append(f"found on {_numbers(matches)}")
             start, most = max(start, matches[0] - LINES_BEFORE_MATCH), LINES_WITH_MATCH
         if start > len(lines):
-            return ToolResult(f"{path!r} has only {len(lines)} lines", False, error=True)
+            return ToolResult(f"{path!r} has only {len(lines)} lines{but}", False, error=True)
         body, end = _piece(lines, start, most)
         about.insert(0, f"lines {start}-{end} of {len(lines)}")
         if end < len(lines):
@@ -148,9 +167,12 @@ def load(target: Path) -> tuple[str, bool] | None:
     """The text as it is, with its secrets, and whether the file goes on. None if it is binary."""
     with target.open("rb") as handle:
         raw = handle.read(MAX_FILE_BYTES + 1)
-    if b"\x00" in raw[:4096]:
+    encoding = "utf-8"
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):  # PowerShell writes it
+        encoding = "utf-16"
+    if b"\x00" in raw[:4096].decode(encoding, errors="replace").encode():
         return None
-    return raw[:MAX_FILE_BYTES].decode("utf-8", errors="replace"), len(raw) > MAX_FILE_BYTES
+    return raw[:MAX_FILE_BYTES].decode(encoding, errors="replace"), len(raw) > MAX_FILE_BYTES
 
 
 def clean_lines(text: str, *, cut: bool) -> list[str]:

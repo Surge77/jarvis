@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 CLOSE_WAIT_S = 2.0
 JUST_CLOSED_S = 10.0  # for this long, its name still means the app that was closed
 JUST_OPENED_S = 15.0
+FRESH_S = 15.0  # nothing was installed since; the model likes to try three spellings in a row
 _POLL_S = 0.1
 _PROGRAMS = (".exe", ".msc")
 _UNINSTALLER = re.compile(r"\s*(uninstall|remove)\b|unins", re.IGNORECASE)
@@ -58,9 +59,11 @@ class StartMenu:
     """The apps that can be opened. Listing them takes Windows two seconds, so it is done once,
     ahead of the first question, and again only when a name is not found."""
 
-    def __init__(self, pc: Pc) -> None:
+    def __init__(self, pc: Pc, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._pc = pc
+        self._clock = clock
         self._apps: list[App] | None = None
+        self._asked = 0.0  # when Windows was asked last
         self._loading: asyncio.Task[None] | None = None
 
     def preload(self) -> None:
@@ -89,9 +92,9 @@ class StartMenu:
         return meant.name
 
     async def find(self, name: str) -> Found[App]:
-        fresh = self._apps is None
         await self.ready()
         found = self._find(name)
+        fresh = self._clock() - self._asked < FRESH_S
         if found.item is None and not found.choices and not fresh:
             await self._load()  # installed since?
             found = self._find(name)
@@ -110,6 +113,8 @@ class StartMenu:
         except PcError as exc:
             log.warning("%s", exc)
             return
+        finally:
+            self._asked = self._clock()
         self._apps = [app for app in listed if is_offered(app)]
 
 
@@ -179,6 +184,7 @@ class CloseApp:
         "Close all windows of an open app, as if the user clicked the X. Needs their approval key."
     )
     capability = Capability.EXECUTE
+    final = True
     parameters: Mapping[str, Any] = _NAME
 
     def __init__(

@@ -25,6 +25,7 @@ MAX_LINES = 40  # the user has to be able to read it in the terminal
 class _File:
     path: Path
     text: str
+    data: bytes  # the same
 
 
 class CreateFile:
@@ -83,6 +84,10 @@ class CreateFile:
         if not isinstance(name, str) or not name.strip() or not isinstance(text, str):
             raise ToolError("'name' and 'text' must be text")
         text = text.replace("\r\n", "\n").rstrip("\n") + "\n"
+        try:
+            data = text.encode()
+        except UnicodeEncodeError as exc:  # half of an emoji
+            raise ToolError("'text' has a character in it that no file can hold.") from exc
         if len(text) > MAX_CHARS or text.count("\n") > MAX_LINES:
             raise ToolError(
                 f"Too long to check on the screen: {MAX_LINES} lines and {MAX_CHARS} characters "
@@ -103,15 +108,18 @@ class CreateFile:
             raise ToolError("That is one of Jarvis's own files. Only the user can create it.")
         if path.exists():
             raise ToolError(f"{path.name} exists already. Choose another name.")
-        return _File(path, text)
+        there = next(folder for folder in path.parents if folder.exists())
+        if not there.is_dir():
+            raise ToolError(f"{there.name} is a file, not a folder. Choose another name.")
+        return _File(path, text, data)
 
 
 def _write(file: _File) -> None:
     file.path.parent.mkdir(parents=True, exist_ok=True)
-    out = file.path.open("x", encoding="utf-8", newline="")  # x: never over another file
+    out = file.path.open("xb")  # x: never over another file
     try:
         with out:
-            out.write(file.text)
+            out.write(file.data)
     except OSError:
         file.path.unlink(missing_ok=True)  # ours, and only half of it
         raise

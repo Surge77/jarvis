@@ -33,6 +33,21 @@ async def test_what_is_shown_is_what_is_written(tool: CreateFile, tmp_path: Path
     assert result.output == "Created shopping.txt."
 
 
+async def test_a_file_is_not_a_folder(tool: CreateFile, tmp_path: Path) -> None:
+    (tmp_path / "shop" / "docs").write_text("mine")
+    with pytest.raises(ToolError, match="docs is a file, not a folder"):
+        tool.preview({"folder": "project", "name": "docs/new/ideas.md", "text": "x"})
+
+
+async def test_half_an_emoji_leaves_nothing_behind(tool: CreateFile, tmp_path: Path) -> None:
+    args = {"folder": "project", "name": "s.txt", "text": "\ud83d"}
+    with pytest.raises(ToolError, match="no file can hold"):
+        tool.preview(args)
+    with pytest.raises(ToolError):
+        await tool.run(args)
+    assert _everything_in(tmp_path / "shop") == []
+
+
 async def test_never_over_a_file_that_exists(tool: CreateFile, tmp_path: Path) -> None:
     (tmp_path / "shop" / "a.py").write_text("mine")
     args = {"folder": "project", "name": "a.py", "text": "yours"}
@@ -58,6 +73,8 @@ async def test_never_over_a_file_that_exists(tool: CreateFile, tmp_path: Path) -
         "a?.txt",
         "a\nb.txt",
         "invoice\u202etxt.exe",
+        "aux/x.txt",
+        "a/nul.txt/b",
         " ",
     ],
 )

@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
 from jarvis.mcp import McpError, McpServer
 from jarvis.policy import Policy
+from jarvis.programs import find_program
 from jarvis.redact import redact
 from jarvis.tools.base import Capability, ToolError, ToolResult
 from jarvis.tools.git import why_not_git
@@ -42,7 +42,7 @@ def traverse(env: Mapping[str, str]) -> Sequence[str] | None:
     """The command that starts it, if the user has set one up. ValueError if that cannot work."""
     if not (named := env.get(VARIABLE, "").strip()):
         return None
-    script, node = Path(named), shutil.which("node")
+    script, node = Path(named), find_program("node")
     if not script.is_file() or script.suffix not in (".js", ".mjs"):
         raise ValueError(f"{VARIABLE} must be the path of traverse.js, not {named!r}")
     if node is None:
@@ -91,6 +91,8 @@ class CodeLinks:
         if not isinstance(target, str) or not 0 < len(target.strip()) <= MAX_TARGET:
             raise ToolError("'target' must be a file or a name")
         server = await self._for_project(self._policy.project_root.resolve())
+        if isinstance(server, str):
+            return ToolResult(server, error=True)  # it quotes the repository
         try:
             answer = await server.call(_QUESTIONS[question], {"target": target.strip()})
         except McpError as exc:
@@ -107,12 +109,13 @@ class CodeLinks:
                 await self._server.close()
             self._server = None
 
-    async def _for_project(self, root: Path) -> McpServer:
+    async def _for_project(self, root: Path) -> McpServer | str:
+        """Or why there is none for it."""
         async with self._choosing:
             if not any((root / name).is_file() for name in _MARKERS):
                 raise ToolError("This is no JavaScript or TypeScript project: look in the files.")
             if why := await why_not_git(root):  # Traverse asks git about the project
-                raise ToolError(why)
+                return why
             if self._server is not None and self._server.cwd != root:
                 await self._server.close()
                 self._server = None

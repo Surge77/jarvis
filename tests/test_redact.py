@@ -3,6 +3,8 @@
 Fake keys below are built from pieces so secret scanners do not flag this file.
 """
 
+import time
+
 import pytest
 
 from jarvis.redact import REDACTED, redact
@@ -116,10 +118,101 @@ def test_unterminated_private_key_block_is_redacted_to_the_end() -> None:
 
 
 def test_adversarial_input_stays_fast() -> None:
-    import time
-
     start = time.perf_counter()
     redact("password" * 8_000)
     redact("a=" + "token" * 12_000)
     redact("eyJ-" * 100_000)
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "glpat-" + "a1" * 10,
+        "sk_live_" + "a1" * 12,
+        "whsec_" + "a1" * 16,
+        "npm_" + "a1" * 18,
+        "hf_" + "a1" * 17,
+        "GOCSPX-" + "a1" * 14,
+        "ya29." + "a1" * 20,
+        "SG." + "a1" * 11 + "." + "b2" * 21,
+        "tvly-" + "a1" * 15,
+        "xapp-1-A000-" + "1" * 13 + "-" + "a1" * 20,
+        "hooks.slack.com/services/T000/B000/" + "a1" * 12,
+        "AccountKey=" + "Aa1+" * 21 + "==",
+        "Bearer " + "a1" * 12,
+    ],
+)
+def test_keys_of_common_services_are_redacted(secret: str) -> None:
+    result = redact(f"value: {secret}\n")
+    assert secret not in result.text
+    assert result.found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const apiKey: string = 'hunter2hunter2'",
+        'let token = "hunter2hunter2"',
+        'private static final String API_KEY = "hunter2hunter2";',
+        'api_key: str | None = "hunter2hunter2"',
+        'connect(host="db", password="hunter2hunter2")',
+        'os.environ["DB_PASSWORD"] = "hunter2hunter2"',
+        "const token = `hunter2hunter2`",
+    ],
+)
+def test_a_secret_in_code_is_redacted_wherever_its_name_stands(line: str) -> None:
+    result = redact(f"x = 1\n    {line}\ny = 2\n")
+    assert result.text == f"x = 1\n    {line}\ny = 2\n".replace("hunter2hunter2", REDACTED)
+    assert result.found == ("secret-named assignment",)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'model = load(tokenizer="bert-base-uncased")\n',
+        "# The bearer authentication-with-certificates example\n",
+        'form = Form(field="password", label="Your password")\n',
+        "token: str\nname = 'something else'\n",
+        "basic understanding-of-the-1st-chapter\n",
+    ],
+)
+def test_words_about_secrets_are_not_secrets(code: str) -> None:
+    assert redact(code).text == code
+
+
+@pytest.mark.parametrize("key", ["gl" + "pat-" + "x1" * 10, "gh" + "p_" + "x" * 36])
+def test_a_second_secret_beside_a_known_key_goes_too(key: str) -> None:
+    text = f"secret_url: https://x.example/?access_token={key}&refresh_token=hunter2hunter2\n"
+    assert redact(text).text == "secret_url: [REDACTED]\n"
+    assert redact(f"token: {key}\n").found in {("gitlab token",), ("github token",)}  # once
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "password='",
+        '="',
+        "bearer ",
+        "SG.",
+        "SG.-",
+        "eyJ-",
+        "x: a a a a a='12345678'",
+        "a=",
+        "a=[REDACTED]",
+        "[REDACTED",
+    ],
+)
+def test_a_planted_file_cannot_hold_jarvis_up(piece: str) -> None:
+    """Twice as long may take about twice as long, not four times."""
+
+    def seconds(size: int) -> float:
+        text = piece * (size // len(piece))
+        times: list[float] = []
+        for _ in range(3):
+            start = time.perf_counter()
+            redact(text)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert seconds(120_000) < 3 * 4 * seconds(30_000) + 0.05

@@ -95,8 +95,10 @@ async def test_nothing_starts_where_git_would_run_programs(tool: CodeLinks, shop
 
     git("init", "-q")
     git("config", "core.fsmonitor", "evil.exe")
-    with pytest.raises(ToolError, match="can run programs"):
-        await tool.run({"question": "uses", "target": "a.ts"})
+    result = await tool.run({"question": "uses", "target": "a.ts"})
+    assert "can run programs" in result.output
+    assert result.error
+    assert result.untrusted  # it quotes the config
     assert not (shop / "starts").exists()
 
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from jarvis.browser.chrome import CLI, TOKEN
 from jarvis.pc import PcError
 from jarvis.platform import chrome
+from jarvis.programs import find_program
 
 STORE = f"https://chromewebstore.google.com/detail/{chrome.EXTENSION}"
 STATUS = f"chrome-extension://{chrome.EXTENSION}/manage.html"
@@ -33,11 +34,11 @@ def default_folder(environ: Mapping[str, str] = os.environ) -> Path:
 def ready(folder: Path, environ: Mapping[str, str] = os.environ) -> str | None:
     """The token, if everything is there."""
     token = environ.get(TOKEN) or chrome.saved_variable(TOKEN)
-    return token if token and (folder / CLI).is_file() and shutil.which("node") else None
+    return token if token and (folder / CLI).is_file() and find_program("node") else None
 
 
 def install(folder: Path) -> None:
-    node = shutil.which("node")
+    node = find_program("node")
     npm = Path(node or "").parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
     if node is None or not npm.is_file():
         raise SetupError("This needs Node.js 20 or later: https://nodejs.org")

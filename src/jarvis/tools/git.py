@@ -12,6 +12,9 @@ anything git could execute, and disables fsmonitor on the command line regardles
 Two more ways out are closed. Git fetches an object that a "partial" repository lacks, with a
 program the config names: it may not fetch at all. And a repository can point at another
 computer, where Windows would log in: that is looked for before git starts.
+
+A repository inside this one has a config of its own, which is not looked at. So git may only say
+that it is at another commit, not what has changed in there: for that it would run its filters.
 """
 
 from __future__ import annotations
@@ -19,19 +22,23 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import shutil
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from jarvis.policy import Policy, is_sensitive, leaves
+from jarvis.policy import Policy, leaves
+from jarvis.programs import find_program
 from jarvis.tools.base import Capability, ToolResult
 from jarvis.tools.environment import NO_FETCHING
+from jarvis.tools.git_summary import summarize
 
 TIMEOUT_S = 10.0
 # Command-line config has the highest precedence, so this beats any repository setting.
 _SAFETY = ("--no-optional-locks", "-c", "core.fsmonitor=false")
-_STATUS = ("status", "--porcelain=v1", "--branch", "--untracked-files=normal")
+_STATUS = (
+    *("status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal"),
+    *("--ignore-submodules=dirty", "--", "."),  # not what lies beside the project
+)
 # Tracked, or new and not ignored. Runs no filter: it only compares names.
 _FILES = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 # -z: NUL-separated, so no character inside a key name can split an entry.
@@ -42,13 +49,14 @@ _TOP = ("rev-parse", "--show-toplevel")
 # user's own global and system config are trusted.
 RISKY_KEYS = re.compile(
     r"^(?:core\.(?:fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy)"
-    r"|filter\..+\.(?:clean|smudge|process)"
-    r"|diff\..+\.(?:textconv|command)"
-    r"|merge\..+\.driver"
-    r"|include\.path|includeif\..+\.path"
+    r"|filter\..*\.(?:clean|smudge|process)"  # .*: a filter can have an empty name
+    r"|diff\..*\.(?:textconv|command)"
+    r"|merge\..*\.driver"
+    r"|include\.path|includeif\..*\.path"
     r"|credential\..*helper|uploadpack\.packobjectshook|sequence\.editor|gpg\..*program)$",
     re.IGNORECASE,
 )
+_KEYS_SHOWN, _KEY_CHARS, _ERROR_CHARS = 5, 80, 500
 _REPO_SCOPES = {"local", "worktree"}
 _POINTERS = (".git", ".git/commondir", ".git/objects/info/alternates")  # files that name folders
 _NETWORK = re.compile(r"^(?:gitdir:)?\s*[\\/]{2}", re.MULTILINE)
@@ -89,34 +97,14 @@ def _points_away(root: Path) -> bool:
     return False
 
 
+def _some(keys: list[str]) -> str:
+    """The repository chose these names, and could make them as long as it likes."""
+    names = sorted({key[:_KEY_CHARS] for key in keys})
+    return ", ".join(names[:_KEYS_SHOWN]) + (", ..." if len(names) > _KEYS_SHOWN else "")
+
+
 def _contains(top: str, root: Path) -> bool:
     return bool(top) and root.resolve().is_relative_to(top)
-
-
-def summarize(porcelain: str) -> str:
-    """Turn `git status --porcelain=v1 --branch` into short lines; hide sensitive paths."""
-    branch = "unknown"
-    groups: dict[str, list[str]] = {"modified": [], "staged": [], "untracked": [], "other": []}
-    for line in porcelain.splitlines():
-        if line.startswith("## "):
-            branch = line[3:].split("...")[0].removeprefix("No commits yet on ")
-            continue
-        code, path = line[:2], line[3:].split(" -> ")[-1].strip('"')
-        if is_sensitive(PurePosixPath(path)):
-            continue
-        if code == "??":
-            groups["untracked"].append(path)
-        elif code[0] not in " ?":
-            groups["staged"].append(path)
-        elif code[1] == "M":
-            groups["modified"].append(path)
-        else:
-            groups["other"].append(f"{code.strip()} {path}")
-    out = [f"branch: {branch}"]
-    out += [f"{name}: {', '.join(paths)}" for name, paths in groups.items() if paths]
-    if len(out) == 1:
-        out.append("working tree clean")
-    return "\n".join(out)
 
 
 async def _git(git: str, cwd: Path, *args: str) -> tuple[int, str, str]:
@@ -141,7 +129,7 @@ async def _git(git: str, cwd: Path, *args: str) -> tuple[int, str, str]:
 
 async def why_not_git(root: Path) -> str:
     """The reason not to let git, or a program that uses it, work in this folder. Else nothing."""
-    git = shutil.which("git")
+    git = find_program("git")
     if git is None:
         return ""
     try:
@@ -155,7 +143,7 @@ async def why_not_git(root: Path) -> str:
         if risky := risky_repo_keys(listing):
             return (
                 "This repository's own git config can run programs or look elsewhere "
-                f"({', '.join(sorted(set(risky)))}), so Jarvis will not run git here."
+                f"({_some(risky)}), so Jarvis will not run git here."
             )
         if "core.worktree" in (key.lower() for key, _ in _repo_config(listing)):
             _, top, _ = await _git(git, root, *_TOP)  # a submodule says so too, rightly
@@ -171,7 +159,7 @@ async def why_not_git(root: Path) -> str:
 async def listed_files(folder: Path) -> list[str] | None:
     """The project's own files in this folder, as git sees it. None if it cannot tell: no
     repository, one that git must not work in, or a folder that it ignores."""
-    git = shutil.which("git")
+    git = find_program("git")
     if git is None or await why_not_git(folder):
         return None
     try:
@@ -183,6 +171,13 @@ async def listed_files(folder: Path) -> list[str] | None:
     own = [name.as_posix() for name in names if not name.anchor and ".." not in name.parts]
     # Nothing at all: either all is ignored, or this is an ignored folder of a larger repository.
     return own if code == 0 and (own or _is_repository(folder)) else None
+
+
+def _below_top(root: Path) -> str:
+    """Where the project lies in its repository, as git's paths begin: nothing, or "apps/shop/"."""
+    folder = root.resolve()
+    top = next((above for above in (folder, *folder.parents) if _is_repository(above)), folder)
+    return "" if top == folder else f"{folder.relative_to(top).as_posix()}/"
 
 
 def _is_repository(folder: Path) -> bool:
@@ -198,17 +193,19 @@ class GitStatus:
     def __init__(self, policy: Policy) -> None:
         self._policy = policy
 
+    # Errors are untrusted, too: they quote names and files of the repository.
+
     async def run(self, args: Mapping[str, Any]) -> ToolResult:
-        git = shutil.which("git")
+        git = find_program("git")
         if git is None:
             return ToolResult("git is not installed", untrusted=False, error=True)
         root = self._policy.project_root
         if why := await why_not_git(root):
-            return ToolResult(why, untrusted=False, error=True)
+            return ToolResult(why, error=True)
         try:
             code, out, err = await _git(git, root, *_STATUS)
         except TimeoutError:
             return ToolResult("git timed out", untrusted=False, error=True)
         if code != 0:
-            return ToolResult(f"git status failed: {err}", untrusted=False, error=True)
-        return ToolResult(summarize(out))
+            return ToolResult(f"git status failed: {err[:_ERROR_CHARS]}", error=True)
+        return ToolResult(summarize(out, inside=_below_top(root)))

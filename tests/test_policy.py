@@ -151,6 +151,19 @@ async def test_a_link_to_another_computer_is_not_followed(
         "secrets.yaml",
         "credentials.json",
         ".npmrc",
+        ".envrc",
+        ".env-prod",
+        "infra/prod.tfvars",
+        "infra/terraform.tfstate.backup",
+        ".kube/config",
+        ".docker/config.json",
+        ".pgpass",
+        "_netrc",
+        ".htpasswd",
+        ".vault-token",
+        "putty.ppk",
+        "passwords.kdbx",
+        "service-account-prod.json",
     ],
 )
 def test_sensitive_paths(path: str) -> None:
@@ -158,7 +171,16 @@ def test_sensitive_paths(path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["src/app.py", "README.md", ".git/HEAD", "docs/environment.md", "keyboard.py"]
+    "path",
+    [
+        "src/app.py",
+        "README.md",
+        ".git/HEAD",
+        "docs/environment.md",
+        "keyboard.py",
+        "docker/config.json",
+        "service_accounts.py",
+    ],
 )
 def test_ordinary_paths_are_not_sensitive(path: str) -> None:
     assert not is_sensitive(PurePosixPath(path))

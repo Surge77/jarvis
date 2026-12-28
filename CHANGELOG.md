@@ -37,8 +37,20 @@ All notable changes to this project are recorded here. The format follows
 - Only one Jarvis runs at a time.
 - "Hey Jarvis" is ignored while the PC is locked, and locking it ends a conversation.
 
+### Security
+
+- A `git.bat` or `git.exe` in the project folder ran in place of git, without the approval key, when Jarvis was
+  started in that folder: Windows looks there first. The same went for Node, Python and PowerShell.
+- `git_status` ran programs named in the config of a repository inside the project, or in a filter with an empty name.
+- What git says about a broken repository counts as untrusted data now, like the files in it.
+- More files are never read (`.envrc`, `*.tfvars`, `.kube`, `.pgpass`, `*.kdbx` and others), and more kinds of keys
+  are blanked: GitLab, Stripe, npm, Hugging Face, Google OAuth, SendGrid, Azure, bearer tokens, and secrets in code
+  such as `connect(password="...")`.
+
 ### Fixed
 
+- `git_status` tells conflicts apart from staged files, shows names in other scripts, lists nothing beside the
+  project, and stays short in a project with thousands of new files.
 - "Close Chrome" could close a different app. The model repeats a call that has worked, and the
   second one found the next closest name, for example Google Chrome Dev. A name now goes on meaning the
   app that was just closed, and never an app that is not the one meant.

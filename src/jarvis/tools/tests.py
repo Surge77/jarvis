@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from typing import Any, cast
 
 from jarvis.platform import processes
 from jarvis.policy import PathDeniedError, Policy
+from jarvis.programs import find_program
 from jarvis.tools.base import Capability, ToolError, ToolResult
 from jarvis.tools.environment import for_others
 from jarvis.tools.find_tests import may_exist
@@ -152,9 +152,9 @@ def _python(root: Path) -> Sequence[str]:
     for folder in (".venv", "venv"):
         if (python := root / folder / "Scripts" / "python.exe").is_file():
             return [str(python)]
-    if launcher := shutil.which("py"):
+    if launcher := find_program("py"):
         return [launcher, "-3"]
-    python = shutil.which("python")
+    python = find_program("python")
     if python and not Path(python).is_relative_to(sys.prefix):
         return [python]
     raise ToolError("No Python was found for this project: it has no .venv folder.")
@@ -181,7 +181,7 @@ def _npm_scripts(root: Path) -> tuple[tuple[str, str], ...]:
 
 def _npm() -> tuple[str, ...]:
     """Without npm.cmd, which would hand the command line to a shell."""
-    node, npm = shutil.which("node"), shutil.which("npm")
+    node, npm = find_program("node"), find_program("npm")
     if node and npm:
         script = Path(npm).parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
         if script.is_file():

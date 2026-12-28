@@ -87,6 +87,17 @@ async def test_a_dialog_is_a_page_to_answer(tmp_path: Path) -> None:
     assert page.text == "Dialog of the site (confirm): 'Really?'"
 
 
+async def test_a_tab_that_opens_after_a_question_is_followed_too(tmp_path: Path) -> None:
+    opened, there = _tabs(0, "shop", "shoes"), _tabs(1, "shop", "shoes")
+    confirm = _blocked('"confirm" dialog with message "Really?"')
+    browser, _ = scripted(tmp_path, SHOP, DONE, confirm, DONE, opened, DONE, there)
+    await browser.page()
+    await browser.act("browser_click", {"target": "e1"})
+    await browser.page()
+    await browser.act("browser_handle_dialog", {"accept": True})
+    assert (await browser.page()).tab == 1
+
+
 async def test_a_window_that_wants_a_file_is_closed(tmp_path: Path) -> None:
     wants = Answer("### Modal state\n- [File chooser]: can be handled by browser_x", error=False)
     browser, server = scripted(tmp_path, wants, DONE, _blocked("File chooser"), DONE, SHOP)

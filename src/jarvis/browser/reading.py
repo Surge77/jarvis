@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from functools import lru_cache
 from typing import Any
 
 from jarvis.browser.page import Page
@@ -41,19 +42,16 @@ async def settled(look: Callable[[], Awaitable[Page]], *, every_s: float = _EVER
     return page
 
 
-def part_ends(text: str, start: int) -> int:
-    """Where the part of the page that begins at `start` ends: after a line or a word, so that no
-    secret is cut in two and shown in halves."""
-    end = start + PART
-    if end >= len(text):
-        return len(text)
-    return (text.rfind("\n", start, end) + 1) or (text.rfind(" ", start, end) + 1) or end
+@lru_cache(maxsize=4)
+def clean(text: str) -> str:
+    """Without secrets. Always all of it, before anything is cut: half a key is not recognised."""
+    return redact(text).text
 
 
 def shown(page: Page, start: int = 0) -> str:
-    end = part_ends(page.text, start)
-    part = redact(page.text[start:end]).text  # not all of it: that takes long, and sound waits
-    left = len(page.text) - end
+    text = clean(page.text)
+    part = text[start : start + PART]
+    left = len(text) - start - len(part)
     more = f"This is not the whole page: {left} more characters follow, read_on shows them.\n"
     top = f"{page.title} {page.url}{_tabs(page)}"
     whole = f"{redact(top).text}\n{more if left > 0 else ''}{part}"
@@ -63,7 +61,7 @@ def shown(page: Page, start: int = 0) -> str:
 def _tabs(page: Page) -> str:
     if len(page.tabs) < 2:
         return ""
-    names = (f"{number} {title[:60]!r}" for number, title in enumerate(page.tabs))
+    names = (f"{number} {clean(title)[:60]!r}" for number, title in enumerate(page.tabs))
     return f"\nOpen tabs: {', '.join(names)}. This is {page.tab}."
 
 

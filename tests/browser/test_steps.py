@@ -145,6 +145,11 @@ def test_a_dialog_is_answered(
     assert "Really?" in step.shown
 
 
+def test_a_long_answer_does_not_hide_the_question() -> None:
+    step = step_for("answer_dialog", {"accept": True, "text": "x" * 900}, _asks("prompt"))
+    assert "Really?" in step.shown[:500] and len(step.shown) < 500
+
+
 def test_a_password_is_typed_but_not_told() -> None:
     page = Page(things={"e1": ("textbox", "Your password"), "e2": ("textbox", "Shipping")})
     step = step_for("type", {"ref": "e1", "text": "hunter2"}, page)

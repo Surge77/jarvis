@@ -16,6 +16,7 @@ from typing import Any
 from jarvis.browser.page import Page, asks, read_page
 from jarvis.mcp import Answer, McpError, McpServer
 from jarvis.pc import PcError
+from jarvis.redact import redact
 
 TOKEN = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"  # noqa: S105 - the name of the variable
 CLI = Path("node_modules") / "@playwright" / "mcp" / "cli.js"
@@ -25,6 +26,10 @@ _NO_FILE = "browser_file_upload"  # without a file, it closes the window that wa
 
 class BrowserError(Exception):
     """It did not work. The message is for the model or the user."""
+
+
+class NoAnswerError(BrowserError):
+    """Nobody knows whether it was done."""
 
 
 class Chrome:
@@ -48,7 +53,8 @@ class Chrome:
     async def act(self, tool: str, args: Mapping[str, Any]) -> str:
         """What the browser says. BrowserError if it did not work."""
         answer = await self._ask(tool, args)
-        self._clicked = tool == "browser_click"
+        if tool != "browser_handle_dialog":  # the click goes on after its question
+            self._clicked = tool == "browser_click"
         if (question := asks(answer.text)) and not question.dialog:
             await self._ask(_NO_FILE, {})
             raise BrowserError("That wants a file, and you cannot give one.")
@@ -79,7 +85,7 @@ class Chrome:
             answer = await self._server.call(tool, args)
         except (McpError, PcError, OSError) as exc:
             self._connected = False
-            raise BrowserError(f"The browser does not answer: {exc}") from exc
+            raise NoAnswerError(f"The browser does not answer: {exc}") from exc
         self._connected = self._connected or not answer.error
         return answer
 
@@ -93,5 +99,5 @@ class Chrome:
 
 def _checked(answer: Answer) -> str:
     if answer.error:
-        raise BrowserError(answer.text[:600])
+        raise BrowserError(redact(answer.text).text[:600])
     return answer.text

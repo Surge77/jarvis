@@ -42,8 +42,8 @@ the dialog is the page until it is answered. A link that opens another tab leave
 goes to the new one.
 
 **What stands in a field for a password, a PIN or a card number stays here.** Chrome fills in saved ones, and the server
-passes them on. Known by the field's name, so one with an odd name is not recognised. A password that the task gives is
-typed, and not written into the log.
+passes them on. Known by the field's name, so one with an odd name is not recognised. The step that
+types one is logged without it. The task itself is logged as it was said, so a password in it stands in the log.
 
 **Claude Code gets `--chrome` without limits,** so "ask Claude to do it in the browser" works, with the extension of
 Anthropic.

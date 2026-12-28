@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from jarvis.browser.chrome import BrowserError
 from jarvis.browser.page import Page, is_secret
+from jarvis.redact import redact
 
 RULES = """\
 You operate the web browser of one person, step by step, until their task is done. It is their own
@@ -187,8 +188,9 @@ def _answer_dialog(args: Mapping[str, Any], page: Page) -> Step:
     given: dict[str, Any] = {"accept": accept}
     if accept and page.dialog == "prompt" and isinstance(text, str):
         given["promptText"] = text
-    said = f" with {given['promptText']!r}" if "promptText" in given else ""
-    shown = f"Answer {'OK' if accept else 'Cancel'}{said} to: {page.text[:300]}"
+    # The question comes first, and both are short: the second look has to know what is answered.
+    said = f" and {redact(given['promptText']).text[:120]!r}" if "promptText" in given else ""
+    shown = f"{redact(page.text).text[:300]} Answer: {'OK' if accept else 'Cancel'}{said}"
     return Step("browser_handle_dialog", given, shown, accept and page.dialog != "alert")
 
 
@@ -217,4 +219,4 @@ def _thing(args: Mapping[str, Any], page: Page) -> tuple[str, str, str]:
     if ref not in page.things:
         raise BrowserError(f"There is no {ref!r} on the page as it is now. Look at its refs.")
     kind, called = page.things[ref]
-    return ref, kind, called[:120]
+    return ref, kind, redact(called).text[:120]

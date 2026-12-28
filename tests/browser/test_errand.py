@@ -9,7 +9,7 @@ from typing import Any
 from errand_rig import CLICK, FINISH, FORM, PAY, SHOP, FakeBrowser, Model, errands
 from jarvis.audit import AuditError
 from jarvis.browser import errand as errand_module
-from jarvis.browser.chrome import BrowserError
+from jarvis.browser.chrome import BrowserError, NoAnswerError
 from jarvis.browser.errand import Errands
 from jarvis.browser.page import Page
 from jarvis.browser.reading import PART
@@ -145,12 +145,16 @@ async def test_the_server_ends_when_nothing_is_to_do(monkeypatch: Any) -> None:
 
 
 async def test_the_server_is_not_disturbed_while_it_ends(monkeypatch: Any) -> None:
-    ended: list[str] = []
+    ended, pages = list[str](), list[int]()
 
     class SlowToEnd(FakeBrowser):
         async def close(self) -> None:
             await asyncio.sleep(0.05)
             ended.append("yes")
+
+        async def page(self) -> Page:
+            pages.append(len(ended))
+            return self.now
 
     monkeypatch.setattr(errand_module, "IDLE_S", 0)
     work = errands(SlowToEnd(), Model(FINISH), [])
@@ -158,8 +162,7 @@ async def test_the_server_is_not_disturbed_while_it_ends(monkeypatch: Any) -> No
     await asyncio.sleep(0.02)  # it is ending
     monkeypatch.setattr(errand_module, "IDLE_S", 60)
     await work.start("Look again")
-    await asyncio.sleep(0.1)
-    assert ended == ["yes"]
+    assert ended == ["yes"] and pages[-1] == 1  # the new page is opened after it, not during
     await work.aclose()
 
 
@@ -182,6 +185,8 @@ async def test_a_step_that_failed_is_not_in_doubt() -> None:
     browser.problem = BrowserError("It is covered.")
     done = await errands(browser, Model(PAY, FINISH), []).start("Pay")
     assert done.trying == "" and not done.stopped
+    browser.problem = NoAnswerError("No answer in time.")
+    assert (await errands(browser, Model(PAY, FINISH), []).start("Pay")).trying == CLICK
 
 
 async def test_a_dialog_is_answered_before_anything_else() -> None:
@@ -196,7 +201,7 @@ async def test_a_dialog_is_answered_before_anything_else() -> None:
     done = await errands(browser, model, notes).start("Pay")
     assert not done.failed
     assert [tool for tool, _ in browser.done] == ["browser_click", "browser_handle_dialog"]
-    assert notes[-1] == "Answer OK to: Really?"
+    assert notes[-1] == "Really? Answer: OK"
 
 
 async def test_a_form_is_filled_in_and_sent_in_one_go() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from jarvis.browser.page import Page
-from jarvis.browser.reading import PART, part_ends, settled, shown
+from jarvis.browser.reading import PART, settled, shown
 
 
 def _things(length: int) -> dict[str, tuple[str, str]]:
@@ -63,11 +63,10 @@ async def test_a_dialog_is_not_waited_for() -> None:
 
 def test_no_secret_is_cut_in_two() -> None:
     key = "AKIA" + "IOSFODNN7EXAMPLE"
-    page = Page(text=f"{'a' * (PART - 10)}\n- text: {key}\n{'b' * PART}")
-    first = part_ends(page.text, 0)
-    assert key[:8] not in shown(page) + shown(page, first)
-    assert "a\n" in shown(page) and "bbb" not in shown(page)
-    assert part_ends(page.text, part_ends(page.text, first)) == len(page.text)
+    for before in range(PART - 25, PART + 5):
+        page = Page(text=f"{'a' * (before - 1)} {key} the end")
+        assert "AKIA" not in shown(page) and "EXAMPLE" not in shown(page, PART)
+    assert "AKIA" not in shown(Page(tabs=(f"{'x' * 50} {key}", "Shop")))
 
 
 def test_the_other_tabs_are_told() -> None:

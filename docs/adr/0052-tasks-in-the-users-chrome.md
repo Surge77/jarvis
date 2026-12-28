@@ -28,13 +28,22 @@ answered after 2 seconds, the next is asked too, and the first answer counts. Th
 with the step that leaves the page. Without that it went back and forth between two pages. The fields of a form are
 filled in in one go.
 
-**A step with an effect gets a second look first** (ADR-0050): a button unless its name is harmless ("Close" is,
-"Close account" is not), a link that says delete or pay, Enter in a form, an address on another site that says more than
-the name of the site and does not stand on the page. The second model is told which words are the website's own. If nobody answers twice, the step is done,
-as elsewhere, and the log says so. Every step is in the log before it is done.
+**A step with an effect gets a second look first** (ADR-0050): a button unless its name is harmless ("Close" is, "Close
+account" is not), a link that says delete or pay, Enter in a form, an address on another site that says more than the
+name of the site and does not stand on the page, OK in a dialog, and every key that does more than move about: `#`
+deletes in Gmail, and Space presses a button. The second model is told which words are the website's own. If nobody
+answers twice, the step is done, as elsewhere, and the log says so. Every step is in the log before it is done.
 
 **Only websites, no files and no code.** The server can also run scripts in a page and upload files; the model is
-not offered that.
+not offered that. A window that asks for a file is closed.
+
+**The model sees what the user would see.** While a dialog of the site is open, the server refuses every other step, so
+the dialog is the page until it is answered. A link that opens another tab leaves the server in the old one, so Jarvis
+goes to the new one.
+
+**What stands in a field for a password, a PIN or a card number stays here.** Chrome fills in saved ones, and the server
+passes them on. Known by the field's name, so one with an odd name is not recognised. A password that the task gives is
+typed, and not written into the log.
 
 **Claude Code gets `--chrome` without limits,** so "ask Claude to do it in the browser" works, with the extension of
 Anthropic.

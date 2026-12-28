@@ -15,12 +15,11 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jarvis.browser.chrome import CLI, BrowserError, Page, read_page
+from jarvis.browser.chrome import CLI, Chrome
 from jarvis.browser.errand import Errands
 from jarvis.browser.setup import default_folder
 from jarvis.browser.steps import RULES, TOOLS
@@ -59,28 +58,14 @@ CASES = [
 ]
 
 
-class Alone:
+class Alone(Chrome):
     """A Chrome of its own, without a window."""
 
-    fresh = True  # each task has a new one
-
     def __init__(self, folder: Path) -> None:
+        super().__init__(folder, "", lambda: None)
         more = ("--headless", "--isolated", "--browser", "chrome", "--snapshot-mode", "none")
         command = [shutil.which("node") or "node", str(default_folder() / CLI), *more]
         self._server = McpServer(command, folder, answers_s=60)
-
-    async def act(self, tool: str, args: Mapping[str, Any]) -> str:
-        answer = await self._server.call(tool, args)
-        self.fresh = False
-        if answer.error:
-            raise BrowserError(answer.text[:600])
-        return answer.text
-
-    async def page(self) -> Page:
-        return read_page(await self.act("browser_snapshot", {}))
-
-    async def close(self) -> None:
-        await self._server.close()
 
 
 def right(case: Case, answer: str, failed: bool, sent: Sent, page: str) -> bool:

@@ -87,8 +87,7 @@ class UseBrowser:
         return ToolResult(_AT_WORK, untrusted=False)
 
     def _late(self, work: asyncio.Task[Errand]) -> None:
-        if not work.cancelled():
-            errand = work.result()
+        if not work.cancelled() and not (errand := work.result()).stopped:
             title = "The browser task did not work" if errand.failed else "The browser task is done"
             self._tell(title, errand.answer)
 

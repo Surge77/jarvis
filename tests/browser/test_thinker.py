@@ -89,6 +89,16 @@ async def test_a_wrong_key_is_not_tried_again() -> None:
     assert len(google.asked) == len(MODELS)
 
 
+async def test_one_retired_model_does_not_end_it() -> None:
+    busy, gone = OnlineError("busy", 503), OnlineError("no such model", 404)
+    google = Google(busy, busy, busy, gone, said(TURN))
+    assert await thinker("key", "", [], fetch=google, pause_s=0)(TALK) == TURN
+    google = Google(*[busy, busy, busy, gone] * 3)
+    with pytest.raises(OnlineError, match="busy"):
+        await thinker("key", "", [], fetch=google, pause_s=0)(TALK)
+    assert google.answers == []
+
+
 async def test_it_gives_up_in_the_end() -> None:
     google = Google(*[OnlineError("busy", 503)] * 99)
     with pytest.raises(OnlineError, match="busy"):

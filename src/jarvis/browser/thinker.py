@@ -66,17 +66,28 @@ def thinker(
             "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
             "generationConfig": {"temperature": 0},
         }
-        problem = OnlineError("No model answered.")
+        problems: list[OnlineError] = []
+
+        async def one(model: str) -> dict[str, Any]:
+            try:
+                return await ask(model, asked)
+            except OnlineError as exc:
+                problems.append(exc)
+                raise
+
         for round_ in range(_ROUNDS):
             if round_:
                 await asyncio.sleep(pause_s * round_)
+            problems.clear()
             try:
-                return await first_answer([partial(ask, model, asked) for model in models], slow_s)
-            except OnlineError as exc:
-                problem = exc
-                if exc.status not in _WORTH_ANOTHER:
+                return await first_answer([partial(one, model) for model in models], slow_s)
+            except OnlineError:
+                # Google retires a model now and then. The others may only be busy.
+                passing = [exc for exc in problems if exc.status in _WORTH_ANOTHER]
+                if not passing:
                     break
-        raise problem
+                problems = passing
+        raise problems[-1]
 
     return think
 

@@ -11,8 +11,9 @@ from functools import partial
 from typing import Any, Protocol, cast
 
 from jarvis.audit import AuditError
-from jarvis.browser.chrome import BrowserError, Page
-from jarvis.browser.reading import PART, answer, forget_pages, question, settled, shown
+from jarvis.browser.chrome import BrowserError
+from jarvis.browser.page import Page
+from jarvis.browser.reading import answer, forget_pages, part_ends, question, settled, shown
 from jarvis.browser.steps import fills, step_for
 from jarvis.browser.thinker import Think
 from jarvis.online import OnlineError
@@ -26,6 +27,7 @@ MAX_STEPS = 40
 LONGEST_S = 10 * 60.0
 _STOPPED = "It was stopped before it had finished."
 _NEWS = "Not done: the person has said something new."
+_LOOK_FIRST = "Not done: look at the page first."
 IDLE_S = 10 * 60.0  # then the browser server ends; a follow-up starts it again
 _LOOK_IS_SLOW_S = 2.0
 _LOOKS_S = 0.25  # between two looks at a page that is still filling
@@ -47,6 +49,7 @@ class Errand:
     trying: str = ""  # sent to Chrome, which has not said yet whether it is done
     answer: str = ""
     failed: bool = False
+    stopped: bool = False  # by the user, who knows
 
 
 class Errands:
@@ -68,7 +71,8 @@ class Errands:
         self._looks_s = looks_s
         self._news: list[str] = []
         self._working: asyncio.Task[Errand] | None = None
-        self._idle: asyncio.Task[None] | None = None
+        self._idle: asyncio.TimerHandle | None = None
+        self._closing: asyncio.Task[None] | None = None
         self.last: Errand | None = None  # the present one, or the last
 
     @property
@@ -97,7 +101,7 @@ class Errands:
         self._working.cancel()
         await asyncio.wait([self._working])
         if self._working.cancelled() and self.last is not None:  # it had not even begun
-            self.last.failed, self.last.answer = True, _STOPPED
+            self.last.failed, self.last.stopped, self.last.answer = True, True, _STOPPED
             self._rest_later()
         return True
 
@@ -105,6 +109,8 @@ class Errands:
         await self.stop()
         if self._idle is not None:
             self._idle.cancel()
+        if self._closing is not None:
+            await self._closing
         await self._browser.close()
 
     async def _run(self, errand: Errand, before: Errand | None) -> Errand:
@@ -112,7 +118,7 @@ class Errands:
             async with asyncio.timeout(LONGEST_S):
                 await self._work(errand, before)
         except asyncio.CancelledError:
-            errand.failed, errand.answer = True, _STOPPED
+            errand.failed, errand.stopped, errand.answer = True, True, _STOPPED
         except TimeoutError:
             errand.failed, errand.answer = True, "It was stopped, because it took too long."
         except (BrowserError, OnlineError, AuditError) as exc:
@@ -124,11 +130,11 @@ class Errands:
         return errand
 
     def _rest_later(self) -> None:
-        self._idle = asyncio.create_task(self._rest(), name="browser idle")
+        self._idle = asyncio.get_running_loop().call_later(IDLE_S, self._rest)
 
-    async def _rest(self) -> None:
-        await asyncio.sleep(IDLE_S)
-        await self._browser.close()
+    def _rest(self) -> None:
+        """A task of its own: a new errand cancels the wait, but never the closing."""
+        self._closing = asyncio.create_task(self._browser.close(), name="browser closes")
 
     async def _work(self, errand: Errand, before: Errand | None) -> None:
         asked = f"The task: {errand.task}"
@@ -160,8 +166,9 @@ class Errands:
                     errand.failed = args.get("worked") is False
                     return
                 elif calls[0].get("name") == "read_on":
-                    start = start + PART if start + PART < len(page.text) else 0
-                    said = [{} for _ in calls]
+                    start = part_ends(page.text, start)
+                    start = start if start < len(page.text) else 0
+                    said = [{}, *({"error": _LOOK_FIRST} for _ in calls[1:])]
                 else:
                     said = await self._do_all(errand, calls, page)
                     page, start = await settled(self._browser.page, every_s=self._looks_s), 0
@@ -186,14 +193,14 @@ class Errands:
         for call in calls:
             name, args = str(call.get("name")), _args(call)
             if look_first or (said and name in ("finish", "read_on")):
-                said.append({"error": "Not done: look at the page first."})
+                said.append({"error": _LOOK_FIRST})
                 continue
             try:
                 await self._do(errand, name, args, page)
                 said.append({"done": True} | _again(errand.steps))
                 look_first = not fills(name, args)
             except BrowserError as exc:
-                said.append({"error": str(exc)})
+                said.append({"error": redact(str(exc)).text})  # it may quote the page
                 look_first = True
         return said
 
@@ -213,7 +220,11 @@ class Errands:
             raise BrowserError(_NEWS)
         self._note(words)
         errand.trying = words
-        await self._browser.act(step.tool, step.args)
+        try:
+            await self._browser.act(step.tool, step.args)
+        except BrowserError:
+            errand.trying = ""  # Chrome has said what came of it
+            raise
         errand.trying = ""
         errand.steps.append(words)
 

@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 from tests.fake_pc import FakePc
 
-from jarvis.browser.chrome import Page
 from jarvis.browser.errand import Errands
+from jarvis.browser.page import Page
 from jarvis.toolbox import Desk
 from jarvis.tools.base import Capability, ToolError
 from jarvis.tools.browse import BrowserTask, UseBrowser
@@ -122,6 +122,8 @@ async def test_stop() -> None:
     await rig.use.run({"task": "The weather"})
     assert "Stopped" in (await rig.task.run({"stop": True})).output
     assert not rig.errands.busy
+    await asyncio.sleep(0.01)
+    assert rig.told == []  # no bell for what the user did
 
 
 @pytest.mark.parametrize("task", [None, " ", 5, "a" * 2_001])

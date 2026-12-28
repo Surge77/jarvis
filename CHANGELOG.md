@@ -36,6 +36,9 @@ All notable changes to this project are recorded here. The format follows
 - Unplug or connect headphones, and Jarvis goes on with what is there. It needed a restart before. ADR-0046.
 - Only one Jarvis runs at a time.
 - "Hey Jarvis" is ignored while the PC is locked, and locking it ends a conversation.
+- `jarvis notes`, `audit`, `projects`, `settings` and `startup` answer in a third of the time.
+- A latency trace says which turns waited for a connection, whether speech was lost, and how each turn ended. What is
+  said over Jarvis is timed from when the user was done. Other files are refused with a reason.
 
 ### Fixed
 

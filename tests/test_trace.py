@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from conversation_rig import QUIET, SPEECH, open_rig
 from helpers import RecordingObserver
 from jarvis.session.ports import Onset, State
 from jarvis.trace import (
@@ -16,6 +17,7 @@ from jarvis.trace import (
     TracedBackend,
     TracedObserver,
     TracedTurns,
+    about_turn,
     read_trace,
 )
 from jarvis.voice.base import (
@@ -199,7 +201,7 @@ async def test_turns_mark_onsets_and_pass_everything_through() -> None:
             self.calls.append("end")
 
     inner, trace = Inner(), Trace()
-    turns = TracedTurns(inner, trace)
+    turns = TracedTurns(inner, trace, lambda: {"silence_ms": 384})
 
     assert turns.voice_onset() is Onset.REFUSED
     turns.confirm_barge_in()
@@ -213,8 +215,26 @@ async def test_turns_mark_onsets_and_pass_everything_through() -> None:
         "voice_onset",
         "barge_in_confirmed",
         "barge_in_dismissed",
+        "barge_in_over",
         "end_turn",
     ]
+    assert [r["silence_ms"] for r in trace.records[3:]] == [384, 384]
+
+
+async def test_a_turn_says_how_it_ended_and_what_was_lost(tmp_path: Path) -> None:
+    async with open_rig(tmp_path) as rig:
+        ears = rig.conversation._ears  # pyright: ignore[reportPrivateUsage]
+        await rig.press()
+        await rig.hear(SPEECH, 0.5)
+        assert about_turn(rig.session, ears, rig.conversation) == {"silence_ms": 0}
+        await rig.hear(QUIET, 0.3)
+        assert 250 < about_turn(rig.session, ears, rig.conversation)["silence_ms"] < 320
+
+        rig.session.link.cold = True
+        rig.conversation.dropped_frames = 7
+        rig.session.link.buffer.dropped_audio_bytes = 64
+        lost = {"cold": True, "lost_frames": 7, "lost_bytes": 64}
+        assert about_turn(rig.session, ears, rig.conversation).items() >= lost.items()
 
 
 def test_sound_watch_marks_where_sound_starts_after_silence() -> None:

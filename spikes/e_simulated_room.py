@@ -28,7 +28,8 @@ import numpy as np
 from common import MODEL, save
 
 from jarvis.audio.ears import Ears
-from jarvis.audio.echo import EchoMode, make_cleaner
+from jarvis.audio.echo import make_cleaner
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.playback import Playback
 from jarvis.audio.vad import Silero
 from jarvis.conversation import Conversation

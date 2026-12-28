@@ -11,11 +11,11 @@ import pytest
 from jarvis.audio.echo import (
     MIC_FRAME_BYTES,
     EchoCanceller,
-    EchoMode,
     HalfDuplex,
     Trusting,
     make_cleaner,
 )
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.playback import Playback
 from jarvis.audio.vad import WINDOW, Silero
 from speech import Samples, at_microphone_rate, frames, load, silence

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from jarvis.talk import TalkOptions, talk
+from jarvis.options import TalkOptions
+from jarvis.talk import talk
 
 _MISSING = "No display: its library is not installed (uv sync --extra hud). Everything else works."
 

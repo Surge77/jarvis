@@ -15,11 +15,11 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from jarvis.audio.ears import Turns
+from jarvis.audio.ears import Ears, Turns
 from jarvis.session.ports import Observer, Onset, State
 from jarvis.voice.base import (
     AudioOut,
@@ -34,6 +34,10 @@ from jarvis.voice.base import (
     VoiceBackend,
     VoiceEvent,
 )
+
+if TYPE_CHECKING:
+    from jarvis.conversation import Conversation
+    from jarvis.session.orchestrator import Session
 
 log = logging.getLogger(__name__)
 
@@ -89,8 +93,27 @@ class Trace:
 
 
 def read_trace(path: Path) -> list[Record]:
+    """ValueError if it is something else."""
     with path.open(encoding="utf-8") as file:
-        return [json.loads(line) for line in file if line.strip()]
+        records = [json.loads(line) for line in file if line.strip()]
+    for number, record in enumerate(records, 1):
+        if not (isinstance(record, dict) and {"ms", "event"} <= record.keys()):
+            raise ValueError(f"record {number} is not from a trace")
+    return records
+
+
+def about_turn(session: Session, ears: Ears, conversation: Conversation) -> dict[str, Any]:
+    """What a trace says about each turn besides its time. The losses are those since the start:
+    if there are any, the program or the network did not keep up."""
+    link = session.link
+    about: dict[str, Any] = {"silence_ms": round(ears.quiet_s * 1000)}
+    if link.cold:
+        about["cold"] = True  # it waited for a connection
+    if conversation.dropped_frames:
+        about["lost_frames"] = conversation.dropped_frames
+    if link.buffer.dropped_audio_bytes:
+        about["lost_bytes"] = link.buffer.dropped_audio_bytes
+    return about
 
 
 class TracedBackend:
@@ -199,11 +222,15 @@ class TracedObserver:
 
 
 class TracedTurns:
-    """The session as the voice detector sees it, marking each onset and how a barge-in ended."""
+    """The session as the voice detector sees it, marking each onset and how a barge-in ended.
+    `about`: what to add at the end of a turn (`about_turn`)."""
 
-    def __init__(self, inner: Turns, trace: Trace) -> None:
+    def __init__(
+        self, inner: Turns, trace: Trace, about: Callable[[], dict[str, Any]] = dict
+    ) -> None:
         self._inner = inner
         self._trace = trace
+        self._about = about
 
     @property
     def understood(self) -> int:
@@ -222,13 +249,15 @@ class TracedTurns:
         self._inner.dismiss_barge_in()
 
     def finish_barge_in(self, pcm: bytes) -> None:
+        self._trace.mark("barge_in_over", **self._about())  # it may have to wait to be sent
         self._inner.finish_barge_in(pcm)
 
     async def send_audio(self, pcm: bytes) -> None:
         await self._inner.send_audio(pcm)
 
     async def end_turn(self) -> None:
-        self._trace.mark("end_turn")  # here, not when it is sent: a cold connection is a wait too
+        # Here, not when it is sent: a cold connection is a wait too.
+        self._trace.mark("end_turn", **self._about())
         await self._inner.end_turn()
 
 

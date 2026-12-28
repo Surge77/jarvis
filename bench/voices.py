@@ -31,7 +31,8 @@ sys.path[:0] = [str(HERE.parent / "tests")]
 import numpy as np
 
 from jarvis.audio.ears import Ears
-from jarvis.audio.echo import MIC_FRAME_BYTES, EchoMode, make_cleaner
+from jarvis.audio.echo import MIC_FRAME_BYTES, make_cleaner
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.audio.model_files import default_folder
 from jarvis.audio.playback import Playback
 from jarvis.audio.vad import Silero

@@ -9,7 +9,7 @@ import pytest
 
 from jarvis import cli, windowless
 from jarvis.audio.devices import AudioDeviceError, Device
-from jarvis.talk import SetupError, TalkOptions
+from jarvis.options import SetupError, TalkOptions
 
 DEVICES = [Device(0, "Microphone", True, True), Device(1, "Speakers", False, True)]
 

@@ -14,7 +14,8 @@ from typing import Any
 
 import sounddevice  # pyright: ignore[reportMissingTypeStubs]  # ships no types
 
-from jarvis.audio.echo import FRAME_S, EchoMode
+from jarvis.audio.echo import FRAME_S
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.voice.base import IN_RATE, OUT_RATE
 
 log = logging.getLogger(__name__)

@@ -16,8 +16,8 @@ pytest.importorskip("PySide6")
 from jarvis.app import shell, start
 from jarvis.app.hud import Hud
 from jarvis.app.view import Controls, View, Watching
+from jarvis.options import SetupError, TalkOptions
 from jarvis.session.ports import State
-from jarvis.talk import SetupError, TalkOptions
 
 
 def test_what_happens_on_one_thread_is_shown_on_the_other(

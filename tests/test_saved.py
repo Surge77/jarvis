@@ -8,9 +8,9 @@ import pytest
 
 from fake_pc import FakePc
 from jarvis import cli, saved
-from jarvis.audio.echo import EchoMode
+from jarvis.audio.echo_mode import EchoMode
 from jarvis.cli import main
-from jarvis.talk import TalkOptions
+from jarvis.options import TalkOptions
 from jarvis.toolbox import Desk
 from jarvis.tools.base import ToolError
 

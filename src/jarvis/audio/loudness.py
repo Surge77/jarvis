@@ -88,7 +88,18 @@ class Loudness:
         self._utterance.clear()
 
 
+def energy(pcm: bytes) -> float:
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
+    return float(np.dot(samples, samples))
+
+
 def level_db(window: bytes) -> float:
-    samples = np.frombuffer(window, dtype=np.int16).astype(np.float64)
-    power = float(np.dot(samples, samples)) / max(1, len(samples))
+    power = energy(window) / max(1, len(window) // 2)
     return 10 * math.log10(power) if power > 0.1 else SILENCE_DB
+
+
+def relative_db(part: float, whole: float) -> float:
+    """The energy of `part` relative to `whole`; 0 dB when there was nothing to measure."""
+    if whole <= 0:
+        return 0.0
+    return 10 * math.log10(max(part, 1e-9) / whole)

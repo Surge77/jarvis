@@ -20,7 +20,7 @@ from jarvis.audio.devices import (
     list_devices,
     look_again,
 )
-from jarvis.audio.echo import EchoMode
+from jarvis.audio.echo_mode import EchoMode
 
 
 @dataclass(frozen=True)

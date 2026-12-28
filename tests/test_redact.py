@@ -181,8 +181,27 @@ def test_words_about_secrets_are_not_secrets(code: str) -> None:
     assert redact(code).text == code
 
 
+@pytest.mark.parametrize("key", ["gl" + "pat-" + "x1" * 10, "gh" + "p_" + "x" * 36])
+def test_a_second_secret_beside_a_known_key_goes_too(key: str) -> None:
+    text = f"secret_url: https://x.example/?access_token={key}&refresh_token=hunter2hunter2\n"
+    assert redact(text).text == "secret_url: [REDACTED]\n"
+    assert redact(f"token: {key}\n").found in {("gitlab token",), ("github token",)}  # once
+
+
 @pytest.mark.parametrize(
-    "piece", ["password='", '="', "bearer ", "SG.", "SG.-", "eyJ-", "x: a a a a a='12345678'", "a="]
+    "piece",
+    [
+        "password='",
+        '="',
+        "bearer ",
+        "SG.",
+        "SG.-",
+        "eyJ-",
+        "x: a a a a a='12345678'",
+        "a=",
+        "a=[REDACTED]",
+        "[REDACTED",
+    ],
 )
 def test_a_planted_file_cannot_hold_jarvis_up(piece: str) -> None:
     """Twice as long may take about twice as long, not four times."""

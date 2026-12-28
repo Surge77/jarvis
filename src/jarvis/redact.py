@@ -62,7 +62,8 @@ _URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]{0,20}://[^\s/:@]{1,256}
 # A name followed by ':' or '=' at a line start or a JSON property boundary. The name is bounded
 # to 64 characters, so a long unbroken run cannot cause quadratic backtracking. A line can also
 # begin with the mark some Windows programs put at the start of a file, and end in "\r\n" or in
-# anything else that Python counts as white space but `$` does not as the end of a line.
+# anything else that Python counts as white space but `$` does not as the end of a line. A part of
+# the value may be blanked already: the rest of it is still a secret.
 _ENDS = r"\r\f\v\x1c-\x1e\x85\u2028\u2029"
 _ASSIGNMENT = re.compile(
     r"""(?m)(?P<pre>(?:^\ufeff?|[{,"""
@@ -70,7 +71,9 @@ _ASSIGNMENT = re.compile(
     + r"""])[ \t]*(?:export[ \t]+)?(?P<kq>["']?)(?P<key>[\w.\-]{1,64})(?P=kq)"""
     r"""[ \t]*[:=][ \t]*)"""
     r"""(?:(?P<q>["'])(?P<qv>[^"'\n]{8,4096})(?P=q)"""
-    r"""|(?P<uv>[^\s"'()\[\]{},;]{8,4096})(?=[ \t]*(?:[,}""" + _ENDS + r"""]|\#|$)))"""
+    r"""|(?P<uv>(?:[^\s"'()\[\]{},;]|\[REDACTED\]){1,4096})(?=[ \t]*(?:[,}"""
+    + _ENDS
+    + r"""]|\#|$)))"""
 )
 _SECRET_NAME = re.compile(
     r"secret|token(?!i[sz])|password|passwd|api[_\-]?key|private[_\-]?key", re.I
@@ -82,6 +85,7 @@ _QUOTED_VALUE = re.compile(r"""=[ \t]*(?P<q>["'`])(?P<v>[^"'`\n]{8,4096})(?P=q)"
 _NAME_BEFORE = re.compile(
     r"""[ \t]{0,8}(?:[\w.<>\[\]|? ]{1,40}:)?[ \t]{0,8}\]?["']?(?P<key>[\w.\-]{1,64})"""
 )
+_SHORTEST = 8  # characters of a value worth hiding
 _LOOK_BACK = 130  # characters: as much as `_NAME_BEFORE` can use
 
 
@@ -105,7 +109,8 @@ def redact(text: str) -> Redaction:
     found.extend(["url credentials"] * n)
 
     def assignment(match: re.Match[str]) -> str:
-        if not _SECRET_NAME.search(match.group("key")):
+        value = match["qv"] or match["uv"]
+        if len(value) < _SHORTEST or value == REDACTED or not _SECRET_NAME.search(match["key"]):
             return match.group(0)
         found.append("secret-named assignment")
         quote = match.group("q") or ""

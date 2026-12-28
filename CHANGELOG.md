@@ -42,6 +42,8 @@ All notable changes to this project are recorded here. The format follows
 - "Close Chrome" could close a different app. The model repeats a call that has worked, and the
   second one found the next closest name, for example Google Chrome Dev. A name now goes on meaning the
   app that was just closed, and never an app that is not the one meant.
+- With Google Chrome and Google Chrome Dev both open, the one in front was closed: both are
+  `chrome.exe`.
 - Listing a large folder or reading a long file held up everything else for a moment: a quarter of a second for 1000
   files. The next piece of a file comes at once now.
 - "Not in this file" was said of long files of which only the start had been searched.
@@ -55,8 +57,6 @@ All notable changes to this project are recorded here. The format follows
 - `jarvis audit` stopped at a damaged line. Calls that never came to a decision are in the log too now, and secrets
   inside lists are blanked there.
 - "My password is ..." is not kept as a note. Characters that cannot be seen are written out in every message.
-- With Google Chrome and Google Chrome Dev both open, the one in front was closed: both are
-  `chrome.exe`.
 - "Notepad++" and "Notepad" are two different names.
 
 ## [1.0.0] - 2026-12-24

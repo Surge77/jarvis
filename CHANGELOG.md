@@ -9,7 +9,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - `jarvis browser` connects your own Chrome: with `--unlimited`, Jarvis does whole tasks on websites, where you are
-  logged in. ADR-0052.
+  logged in. It answers a site's dialogs and goes along when a link opens another tab. What stands in a
+  field that is called password, PIN or card number is not sent. ADR-0052.
 - "Jarvis" is enough to start a conversation; "Hey Jarvis" still works. Run `jarvis wake` once more: it fetches two
   small models. ADR-0047.
 - `jarvis talk ... --save` remembers the options, `jarvis settings` shows them, and `--no-wake` and

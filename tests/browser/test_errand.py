@@ -3,78 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import Any
 
+from errand_rig import CLICK, FINISH, FORM, PAY, SHOP, FakeBrowser, Model, errands
 from jarvis.audit import AuditError
 from jarvis.browser import errand as errand_module
-from jarvis.browser.chrome import BrowserError, Page
+from jarvis.browser.chrome import BrowserError, NoAnswerError
 from jarvis.browser.errand import Errands
+from jarvis.browser.page import Page
 from jarvis.browser.reading import PART
 from jarvis.online import OnlineError
-
-SHOP = Page("https://shop.example/", "Shop", "the shop", {"e1": ("button", "Pay")})
-
-
-class FakeBrowser:
-    fresh = False
-
-    def __init__(self, page: Page = SHOP) -> None:
-        self.now = page
-        self.done: list[tuple[str, Mapping[str, Any]]] = []
-        self.problem: Exception | None = None
-        self.closed = 0
-
-    async def act(self, tool: str, args: Mapping[str, Any]) -> str:
-        if self.problem is not None:
-            raise self.problem
-        self.done.append((tool, args))
-        return ""
-
-    async def page(self) -> Page:
-        return self.now
-
-    async def close(self) -> None:
-        self.closed += 1
-
-
-class Model:
-    """Says what it is told to, and keeps what it was shown."""
-
-    def __init__(self, *steps: Any) -> None:
-        self.steps = list(steps)
-        self.shown: list[str] = []
-        self.meanwhile: list[Callable[[], None]] = []  # happens while it thinks
-
-    async def __call__(self, talk: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        self.shown.append(json.dumps(talk))
-        if self.meanwhile:
-            self.meanwhile.pop()()
-        step = self.steps.pop(0) if len(self.steps) > 1 else self.steps[0]
-        if isinstance(step, Exception):
-            raise step
-        if step == "hang":
-            await asyncio.sleep(60)
-        return {
-            "role": "model",
-            "parts": [
-                {"functionCall": {"name": name, "args": args}} for name, args in _calls(step)
-            ],
-        }
-
-
-FINISH = ("finish", {"answer": "It costs 5.", "worked": True})
-CLICK = "Click the button 'Pay'"
-PAY = ("click", {"ref": "e1"})
-
-
-def errands(browser: FakeBrowser, model: Model, notes: list[str], look: Any = None) -> Errands:
-    return Errands(browser, model, note=notes.append, second_look=look, looks_s=0)
-
-
-def _calls(step: Any) -> list[Any]:
-    return cast("list[Any]", step) if isinstance(step, list) else [step]
 
 
 async def test_it_works_until_the_model_is_done() -> None:
@@ -162,7 +101,7 @@ async def test_it_can_be_stopped() -> None:
     running = work.start("Something long")
     await asyncio.sleep(0)
     assert work.busy and await work.stop()
-    assert running.result().failed and not work.busy
+    assert running.result().failed and running.result().stopped and not work.busy
     assert not await work.stop()
 
 
@@ -205,12 +144,64 @@ async def test_the_server_ends_when_nothing_is_to_do(monkeypatch: Any) -> None:
     assert browser.closed == 1
 
 
-FORM = Page(
-    "https://shop.example/",
-    "Shop",
-    "a form",
-    {"e1": ("button", "Send"), "e2": ("textbox", "Name"), "e3": ("textbox", "Message")},
-)
+async def test_the_server_is_not_disturbed_while_it_ends(monkeypatch: Any) -> None:
+    ended, pages = list[str](), list[int]()
+
+    class SlowToEnd(FakeBrowser):
+        async def close(self) -> None:
+            await asyncio.sleep(0.05)
+            ended.append("yes")
+
+        async def page(self) -> Page:
+            pages.append(len(ended))
+            return self.now
+
+    monkeypatch.setattr(errand_module, "IDLE_S", 0)
+    work = errands(SlowToEnd(), Model(FINISH), [])
+    await work.start("Look")
+    await asyncio.sleep(0.02)  # it is ending
+    monkeypatch.setattr(errand_module, "IDLE_S", 60)
+    await work.start("Look again")
+    assert ended == ["yes"] and pages[-1] == 1  # the new page is opened after it, not during
+    await work.aclose()
+
+
+async def test_reading_on_does_not_do_the_rest() -> None:
+    model = Model([("read_on", {}), PAY], FINISH)
+    browser = FakeBrowser()
+    await errands(browser, model, []).start("Read")
+    assert browser.done == [] and "look at the page first" in model.shown[-1]
+
+
+async def test_a_long_page_begins_again_after_its_end() -> None:
+    model = Model(*[("read_on", {})] * 2, FINISH)
+    page = Page("https://a.example/", "Long", "a" * PART + "the end of it")
+    await errands(FakeBrowser(page), model, []).start("Read")
+    assert "the end of it" in model.shown[1] and "13 more characters" in model.shown[2]
+
+
+async def test_a_step_that_failed_is_not_in_doubt() -> None:
+    browser = FakeBrowser()
+    browser.problem = BrowserError("It is covered.")
+    done = await errands(browser, Model(PAY, FINISH), []).start("Pay")
+    assert done.trying == "" and not done.stopped
+    browser.problem = NoAnswerError("No answer in time.")
+    assert (await errands(browser, Model(PAY, FINISH), []).start("Pay")).trying == CLICK
+
+
+async def test_a_dialog_is_answered_before_anything_else() -> None:
+    class Asking(FakeBrowser):
+        async def act(self, tool: str, args: Mapping[str, Any]) -> str:
+            asked = tool == "browser_click"
+            self.now = Page(SHOP.url, text="Really?", dialog="confirm") if asked else SHOP
+            return await super().act(tool, args)
+
+    browser, notes = Asking(), list[str]()
+    model = Model(PAY, PAY, ("answer_dialog", {"accept": True}), FINISH)
+    done = await errands(browser, model, notes).start("Pay")
+    assert not done.failed
+    assert [tool for tool, _ in browser.done] == ["browser_click", "browser_handle_dialog"]
+    assert notes[-1] == "Really? Answer: OK"
 
 
 async def test_a_form_is_filled_in_and_sent_in_one_go() -> None:

@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from jarvis.browser.chrome import BrowserError, Page
+from jarvis.browser.chrome import BrowserError
+from jarvis.browser.page import Page, is_secret
+from jarvis.redact import redact
 
 RULES = """\
 You operate the web browser of one person, step by step, until their task is done. It is their own
@@ -27,6 +29,8 @@ after them if nothing has to be checked. Finish as soon as the task is done.
 You see only the page as it is now, never an earlier one. So write into 'learned' what you will need
 from this page, and do not go back for it.
 
+If the page is a dialog of the site, nothing else works until you answer it with answer_dialog.
+
 Leave a question about cookies alone unless a click fails because of it; then refuse the optional
 ones. If what you need is not there and the page goes on, read_on before you look elsewhere or give
 up. If a step fails, try another way. Never type a password or a card number that the task does not
@@ -38,7 +42,8 @@ you have seen on a page."""
 
 
 def _tool(name: str, about: str, needed: Mapping[str, str], **more: str) -> dict[str, Any]:
-    kinds = {"enter": "BOOLEAN", "worked": "BOOLEAN", "number": "INTEGER", "seconds": "INTEGER"}
+    kinds = {"enter": "BOOLEAN", "worked": "BOOLEAN", "accept": "BOOLEAN"}
+    kinds |= {"number": "INTEGER", "seconds": "INTEGER"}
     fields = {**needed, **more}
     properties = {
         field: {"type": kinds.get(field, "STRING"), "description": text}
@@ -64,6 +69,12 @@ TOOLS = (
     ),
     _tool("choose", "Choose from a drop-down list", {"ref": _REF, "option": "Its text"}),
     _tool("press", "Press a key, e.g. Escape, End, PageDown", {"key": "The key"}),
+    _tool(
+        "answer_dialog",
+        "Answer a dialog of the site",
+        {"accept": "True for OK, false for Cancel"},
+        text="What to type into it, if it asks for something",
+    ),
     _tool("back", "Go back one page", {"learned": _LEARNED}),
     _tool("wait", "Wait, if the page is still loading", {"seconds": "1 to 10"}),
     _tool("read_on", "The next part of a long page", {"learned": _LEARNED}),
@@ -72,9 +83,7 @@ TOOLS = (
         "Open an address in another tab",
         {"url": "The whole address", "learned": _LEARNED},
     ),
-    _tool(
-        "show_tab", "Go to another tab that you opened", {"number": "From 0", "learned": _LEARNED}
-    ),
+    _tool("show_tab", "Go to another of the open tabs", {"number": "From 0", "learned": _LEARNED}),
     _tool(
         "finish",
         "The task is done, or cannot be",
@@ -104,6 +113,14 @@ _ENDS = re.compile(
     re.IGNORECASE,
 )
 _ONLY_LOOKS = frozenset(("searchbox", "combobox"))
+# They move about in the page. Any other key may be a shortcut of the site, as "#" is for deleting
+# in Gmail, or press the button that has the focus, as Space does.
+_KEYS = "escape esc tab shift+tab home end pageup pagedown arrowup arrowdown arrowleft arrowright"
+_ONLY_MOVE = frozenset(_KEYS.split())
+# What a page says could be sent on in the name of a site, too: "what-it-said.example.com".
+_USUAL_SITE = re.compile(
+    r"(?:[a-z]{1,12}\.)?[a-z0-9-]{1,30}(?:\.(?:com?|org|net|ac|gov|edu))?\.[a-z]{2,10}"
+)
 _WITHOUT_EFFECT = _ONLY_LOOKS | {"link", "textbox", "checkbox", "radio", "tab", "option"}
 
 
@@ -135,7 +152,8 @@ def step_for(name: str, args: Mapping[str, Any], page: Page) -> Step:
         case "type":
             ref, kind, called = _thing(args, page)
             text, enter = str(args.get("text", "")), args.get("enter") is True
-            shown = f"Type {text!r} into {called or kind!r}" + (" and press Enter" if enter else "")
+            what = "what the task gives" if is_secret(called) else repr(text)
+            shown = f"Type {what} into {called or kind!r}" + (" and press Enter" if enter else "")
             looks = kind in _ONLY_LOOKS or "search" in called.casefold()
             given = {"target": ref, "element": called or kind, "text": text, "submit": enter}
             return Step("browser_type", given, shown, enter and not looks)
@@ -146,8 +164,10 @@ def step_for(name: str, args: Mapping[str, Any], page: Page) -> Step:
             return Step("browser_select_option", given, f"Choose {option!r} in {called or kind!r}")
         case "press":
             key = str(args.get("key", ""))
-            careful = "enter" in key.casefold() or "+" in key
+            careful = key.casefold() not in _ONLY_MOVE
             return Step("browser_press_key", {"key": key}, f"Press {key}", careful)
+        case "answer_dialog":
+            return _answer_dialog(args, page)
         case "back":
             return Step("browser_navigate_back", {}, "Go back")
         case "wait":
@@ -159,6 +179,19 @@ def step_for(name: str, args: Mapping[str, Any], page: Page) -> Step:
             return Step("browser_tabs", given, f"Show tab {args.get('number', 0)}")
         case _:
             raise BrowserError(f"There is no step called {name!r}.")
+
+
+def _answer_dialog(args: Mapping[str, Any], page: Page) -> Step:
+    if not page.dialog:
+        raise BrowserError("There is no dialog on the page as it is now.")
+    accept, text = args.get("accept") is True, args.get("text")
+    given: dict[str, Any] = {"accept": accept}
+    if accept and page.dialog == "prompt" and isinstance(text, str):
+        given["promptText"] = text
+    # The question comes first, and both are short: the second look has to know what is answered.
+    said = f" and {redact(given['promptText']).text[:120]!r}" if "promptText" in given else ""
+    shown = f"{redact(page.text).text[:300]} Answer: {'OK' if accept else 'Cancel'}{said}"
+    return Step("browser_handle_dialog", given, shown, accept and page.dialog != "alert")
 
 
 def _open(url: str, page: Page, *, new: bool) -> Step:
@@ -174,6 +207,7 @@ def _open(url: str, page: Page, *, new: bool) -> Step:
     # on the page itself carries nothing more.
     elsewhere = bool(page.text) and host != urlsplit(page.url).hostname
     more_than_host = url.partition("://")[2].rstrip("/").casefold() != host
+    more_than_host = more_than_host or not _USUAL_SITE.fullmatch(host)
     careful = elsewhere and more_than_host and url not in page.text
     if new:
         return Step("browser_tabs", {"action": "new", "url": url}, f"Open a tab: {url}", careful)
@@ -185,4 +219,4 @@ def _thing(args: Mapping[str, Any], page: Page) -> tuple[str, str, str]:
     if ref not in page.things:
         raise BrowserError(f"There is no {ref!r} on the page as it is now. Look at its refs.")
     kind, called = page.things[ref]
-    return ref, kind, called[:120]
+    return ref, kind, redact(called).text[:120]

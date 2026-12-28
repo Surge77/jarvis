@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from jarvis.browser.chrome import BrowserError, Page, read_page
+from jarvis.browser.chrome import BrowserError
+from jarvis.browser.page import Page, read_page
 from jarvis.browser.steps import TOOLS, step_for
 
 SNAPSHOT = """### Page
@@ -69,8 +70,16 @@ def test_an_empty_tab_is_an_empty_page() -> None:
         ("type", {"ref": "e5", "text": "hi", "enter": True}, False),
         ("press", {"key": "Enter"}, True),
         ("press", {"key": "PageDown"}, False),
+        ("press", {"key": "Escape"}, False),
+        ("press", {"key": "Space"}, True),  # presses the button that has the focus
+        ("press", {"key": "#"}, True),  # deletes, in Gmail
+        ("press", {"key": "Control+a"}, True),
         ("go_to", {"url": "https://shop.example/find?q=shoes"}, False),
         ("go_to", {"url": "https://other.example/"}, False),
+        ("go_to", {"url": "https://mail.other.example"}, False),
+        ("go_to", {"url": "https://www.other.co.uk/"}, False),
+        ("go_to", {"url": "https://what-stood-here.other.example"}, True),
+        ("go_to", {"url": "https://4111111111111111.other.example"}, True),
         ("go_to", {"url": "https://other.example/?q=what+stood+here"}, True),
         ("new_tab", {"url": "https://other.example/#what-stood-here"}, True),
         ("go_to", {"url": "https://other.example/what/stood/here"}, True),
@@ -90,6 +99,7 @@ def test_steps_with_an_effect_are_looked_at_twice(
     [
         ("click", {"ref": "e99"}),
         ("click", {}),
+        ("answer_dialog", {"accept": True}),  # there is none
         ("go_to", {"url": "file:///C:/Users"}),
         ("go_to", {"url": "chrome://settings"}),
         ("go_to", {"url": "javascript://x/%0aalert(1)"}),
@@ -112,8 +122,44 @@ def test_an_address_may_be_short() -> None:
     assert step_for("go_to", {"url": "example.com"}, Page()).args == {"url": "https://example.com"}
 
 
+def _asks(dialog: str) -> Page:
+    return Page("https://a.example/", "", "Really?", dialog=dialog)
+
+
+@pytest.mark.parametrize(
+    ("dialog", "args", "given", "careful"),
+    [
+        ("alert", {"accept": True}, {"accept": True}, False),
+        ("confirm", {"accept": True, "text": "x"}, {"accept": True}, True),
+        ("confirm", {"accept": False}, {"accept": False}, False),
+        ("confirm", {}, {"accept": False}, False),
+        ("prompt", {"accept": True, "text": "x"}, {"accept": True, "promptText": "x"}, True),
+        ("beforeunload", {"accept": True}, {"accept": True}, True),
+    ],
+)
+def test_a_dialog_is_answered(
+    dialog: str, args: dict[str, Any], given: dict[str, Any], careful: bool
+) -> None:
+    step = step_for("answer_dialog", args, _asks(dialog))
+    assert (step.tool, step.args, step.careful) == ("browser_handle_dialog", given, careful)
+    assert "Really?" in step.shown
+
+
+def test_a_long_answer_does_not_hide_the_question() -> None:
+    step = step_for("answer_dialog", {"accept": True, "text": "x" * 900}, _asks("prompt"))
+    assert "Really?" in step.shown[:500] and len(step.shown) < 500
+
+
+def test_a_password_is_typed_but_not_told() -> None:
+    page = Page(things={"e1": ("textbox", "Your password"), "e2": ("textbox", "Shipping")})
+    step = step_for("type", {"ref": "e1", "text": "hunter2"}, page)
+    assert step.args["text"] == "hunter2" and "hunter2" not in step.shown
+    assert "'Oslo'" in step_for("type", {"ref": "e2", "text": "Oslo"}, page).shown
+
+
 def test_every_tool_but_two_is_a_step() -> None:
     args = {"ref": "e4", "url": "a.example", "text": "x", "option": "x", "key": "End", "number": 1}
     for tool in TOOLS:
         if tool["name"] not in ("read_on", "finish"):
-            assert step_for(tool["name"], args, PAGE).tool.startswith("browser_")
+            page = _asks("confirm") if tool["name"] == "answer_dialog" else PAGE
+            assert step_for(tool["name"], args, page).tool.startswith("browser_")

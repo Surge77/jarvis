@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from jarvis.browser.chrome import Page
-from jarvis.browser.reading import settled
+from jarvis.browser.page import Page
+from jarvis.browser.reading import PART, settled, shown
 
 
 def _things(length: int) -> dict[str, tuple[str, str]]:
@@ -49,3 +49,27 @@ async def test_a_page_with_plenty_on_it_is_good_enough() -> None:
     page = Filling(*range(70_000, 200_000, 9000))
     await settled(page.look, every_s=0)
     assert page.looks == 5
+
+
+async def test_a_dialog_is_not_waited_for() -> None:
+    looks: list[int] = []
+
+    async def look() -> Page:
+        looks.append(1)
+        return Page("https://a.example/", text="Really?", dialog="confirm")
+
+    assert (await settled(look, every_s=0)).dialog == "confirm" and len(looks) == 1
+
+
+def test_no_secret_is_cut_in_two() -> None:
+    key = "AKIA" + "IOSFODNN7EXAMPLE"
+    for before in range(PART - 25, PART + 5):
+        page = Page(text=f"{'a' * (before - 1)} {key} the end")
+        assert "AKIA" not in shown(page) and "EXAMPLE" not in shown(page, PART)
+    assert "AKIA" not in shown(Page(tabs=(f"{'x' * 50} {key}", "Shop")))
+
+
+def test_the_other_tabs_are_told() -> None:
+    page = Page("https://a.example/", "Shoes", "the shoes", tabs=("Shop", "Shoes"), tab=1)
+    assert "Open tabs: 0 'Shop', 1 'Shoes'. This is 1." in shown(page)
+    assert "Open tabs" not in shown(Page(text="x", tabs=("Shop",)))

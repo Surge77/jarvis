@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from jarvis.browser import setup
 from jarvis.browser.chrome import CLI, TOKEN, BrowserError, Chrome
-from jarvis.mcp import McpServer
+from jarvis.mcp import Answer, McpServer
 from jarvis.pc import PcError
 from jarvis.platform import chrome as chrome_app
 
@@ -45,6 +46,86 @@ async def test_without_chrome_it_says_so(tmp_path: Path) -> None:
 
     with pytest.raises(BrowserError, match="not installed"):
         await Chrome(tmp_path, SECRET, fails).act("browser_snapshot", {})
+
+
+class Scripted:
+    """A server that says what it is told to, and keeps what it was asked."""
+
+    def __init__(self, *answers: Answer) -> None:
+        self.answers = [*answers]
+        self.asked: list[tuple[str, Mapping[str, Any]]] = []
+
+    async def call(self, tool: str, args: Mapping[str, Any]) -> Answer:
+        self.asked.append((tool, args))
+        return self.answers.pop(0)
+
+    async def close(self) -> None: ...
+
+
+def scripted(folder: Path, *answers: Answer) -> tuple[Chrome, Scripted]:
+    made, server = Chrome(folder, SECRET, lambda: None), Scripted(*answers)
+    made._server = cast("McpServer", server)  # pyright: ignore[reportPrivateUsage]
+    return made, server
+
+
+def _blocked(state: str) -> Answer:
+    said = f"### Error\nno\n### Modal state\n- [{state}]: can be handled by browser_x"
+    return Answer(said, error=True)
+
+
+SHOP = Answer("### Page\n- Page URL: https://a.example/\n- Page Title: Shop", error=False)
+DONE = Answer("", error=False)
+
+
+async def test_a_dialog_is_a_page_to_answer(tmp_path: Path) -> None:
+    confirm = _blocked('"confirm" dialog with message "Really?"')
+    browser, _ = scripted(tmp_path, SHOP, DONE, confirm)
+    await browser.page()
+    await browser.act("browser_click", {"target": "e1"})
+    page = await browser.page()
+    assert (page.url, page.dialog, page.things) == ("https://a.example/", "confirm", {})
+    assert page.text == "Dialog of the site (confirm): 'Really?'"
+
+
+async def test_a_tab_that_opens_after_a_question_is_followed_too(tmp_path: Path) -> None:
+    opened, there = _tabs(0, "shop", "shoes"), _tabs(1, "shop", "shoes")
+    confirm = _blocked('"confirm" dialog with message "Really?"')
+    browser, _ = scripted(tmp_path, SHOP, DONE, confirm, DONE, opened, DONE, there)
+    await browser.page()
+    await browser.act("browser_click", {"target": "e1"})
+    await browser.page()
+    await browser.act("browser_handle_dialog", {"accept": True})
+    assert (await browser.page()).tab == 1
+
+
+async def test_a_window_that_wants_a_file_is_closed(tmp_path: Path) -> None:
+    wants = Answer("### Modal state\n- [File chooser]: can be handled by browser_x", error=False)
+    browser, server = scripted(tmp_path, wants, DONE, _blocked("File chooser"), DONE, SHOP)
+    with pytest.raises(BrowserError, match="wants a file"):
+        await browser.act("browser_click", {"target": "e1"})
+    assert (await browser.page()).title == "Shop"  # one that came late is no problem either
+    assert [tool for tool, _ in server.asked].count("browser_file_upload") == 2
+
+
+def _tabs(current: int, *titles: str) -> Answer:
+    lines = [
+        f"- {n}:{' (current)' if n == current else ''} [{title}](https://{title}.example/)"
+        for n, title in enumerate(titles)
+    ]
+    where = f"### Page\n- Page URL: https://{titles[current]}.example/"
+    return Answer("\n".join(["### Open tabs", *lines, where]), error=False)
+
+
+async def test_a_tab_that_a_click_opened_comes_to_the_front(tmp_path: Path) -> None:
+    opened, there = _tabs(0, "shop", "shoes"), _tabs(1, "shop", "shoes")
+    browser, server = scripted(tmp_path, SHOP, DONE, opened, DONE, there, DONE, opened)
+    await browser.page()
+    await browser.act("browser_click", {"target": "e1"})
+    page = await browser.page()
+    assert (page.url, page.tab, page.tabs) == ("https://shoes.example/", 1, ("shop", "shoes"))
+    assert ("browser_tabs", {"action": "select", "index": 1}) in server.asked
+    await browser.act("browser_tabs", {"action": "select", "index": 0})
+    assert (await browser.page()).tab == 0  # and does not come back by itself
 
 
 def test_the_token_is_not_on_the_command_line(tmp_path: Path) -> None:

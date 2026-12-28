@@ -128,6 +128,10 @@ def _key(vk: int, *, up: bool) -> _Input:
 def _send(events: Sequence[_Input]) -> None:
     sent = _user32.SendInput(len(events), (_Input * len(events))(*events), ctypes.sizeof(_Input))
     if sent != len(events):  # another program has blocked the keyboard
+        # Halfway through a shortcut, Ctrl would stay down for whatever the user types next.
+        down = [e.ki.wVk for e in events[:sent] if not e.ki.dwFlags & (_KEY_UP | _CHARACTER)]
+        up = [_key(vk, up=True) for vk in reversed(down)]
+        _user32.SendInput(len(up), (_Input * len(up))(*up), ctypes.sizeof(_Input))
         raise PcError("Windows did not take the keys.")
 
 

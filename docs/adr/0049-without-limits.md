@@ -28,9 +28,10 @@ as guarded as it was.
 - Every action is written to the log before it happens, or does not happen.
 - Commands that wipe a disk or change how Windows starts are refused, and so is deleting Windows, all programs or
   the user's whole folder.
-- Deleting by command is sent to `delete_files`, so that it can be undone.
+- Deleting by command is sent to `delete_files`, so that it can be undone. That tool looks at what a path really is:
+  `C:\PROGRA~1`, a link to the user's folder or `*` in it are refused as well.
 - Files that hold keys and passwords are not read by the file tools, and keys are blanked in what goes to Google.
-- Commands do not touch Jarvis's log, settings or the voice.
+- Neither commands nor the file tools touch Jarvis's log, settings or the voice.
 
 ## Consequences
 

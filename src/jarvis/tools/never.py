@@ -11,10 +11,16 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
-_START = r"(?:^|[;|&({\n])\s*"  # where a command begins
-_NOT_FILES = r"(?![^;|\n]*\b(?:env|hkcu|hklm|alias|variable|function):)"
+# Where a command begins, also one for another shell.
+_CMD = r"\bcmd(?:\.exe)?\s[^;|\n]*?/[ck]"
+_POWERSHELL = r"\b(?:powershell|pwsh)(?:\.exe)?\s[^;|\n]*?-c(?:ommand)?\b"
+_START = rf"(?:^|[;|&({{\n]|(?:{_CMD}|{_POWERSHELL})\s*[\"']?)\s*"
+# "Env:FOO" is a variable, "$env:TEMP\\x" is a file.
+_NOT_FILES = r"(?![^;|\n]*(?<![${])\b(?:env|hkcu|hklm|alias|variable|function):)"
 _DELETE = re.compile(
-    rf"{_START}(?:remove-item|ri|rm|del|erase|rmdir|rd)(?=\s|$){_NOT_FILES}", re.IGNORECASE
+    rf"{_START}(?:remove-item|ri|rm|del|erase|rmdir|rd)(?=\s|$){_NOT_FILES}"
+    r"|\[(?:system\.)?io\.(?:file|directory)\]::delete\(",
+    re.IGNORECASE,
 )
 _DISK = re.compile(
     _START + r"(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart|bcdedit|"

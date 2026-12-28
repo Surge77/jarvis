@@ -136,6 +136,7 @@ async def _talk(options: TalkOptions, eyes: Watching | None, key: str) -> None:
         projects=default_projects(),
         settings=default_settings(),
         timers=default_timers(),
+        off_limits=(default_log(), default_voice()),
         traverse=links,
         full_access=options.full_access,
         unlimited=options.unlimited,

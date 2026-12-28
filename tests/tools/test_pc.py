@@ -71,6 +71,15 @@ async def test_media_keys(tmp_path: Path) -> None:
     assert pc.level == Volume(50, False)
 
 
+async def test_asked_twice_the_music_stays_stopped(tmp_path: Path) -> None:
+    pc = FakePc(tmp_path)
+    tool = Sound(pc, print)
+    for args in ({"media": "play_pause"}, {"change": 10}, {"media": "next"}):
+        assert await tool.run(args) == await tool.run(args)
+    assert pc.did == ["media play_pause", "media next", "media next"]
+    assert pc.level == Volume(60, False)
+
+
 @pytest.mark.parametrize(
     "args", [{}, {"media": "Ctrl+Alt+Y"}, {"volume": "loud"}, {"volume": True}, {"mute": "yes"}]
 )

@@ -50,6 +50,22 @@ def test_a_shortcut_lets_go_of_every_key(sent: list[tuple[int, int, int]]) -> No
         assert down == [key for key, _, flags in reversed(sent) if flags & UP]
 
 
+def test_no_key_stays_down_if_windows_stops_halfway(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[int, int]] = []
+
+    class Blocked:
+        def SendInput(self, count: int, events: Any, _: int) -> int:  # noqa: N802 - its name
+            taken = 2 if not sent else count
+            sent.extend((e.ki.wVk, e.ki.dwFlags) for e in list(events)[:taken])
+            return taken
+
+    monkeypatch.setattr(keyboard, "_user32", Blocked())
+    monkeypatch.setattr(keyboard, "_held", _nothing_held)
+    with pytest.raises(PcError, match="did not take"):
+        keyboard.press(Shortcut.CLOSE_TAB)
+    assert sent == [(CONTROL, 0), (W, 0), (W, UP), (CONTROL, UP)]
+
+
 def test_text_is_sent_as_characters_and_never_as_keys(sent: list[tuple[int, int, int]]) -> None:
     text = "wW é न 😀" * 20
     keyboard.write(text, enter=False)

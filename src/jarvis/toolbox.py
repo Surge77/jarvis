@@ -64,6 +64,7 @@ class Desk:
         projects: Path,
         settings: Path | None = None,  # what Jarvis starts with, which no tool may change
         timers: Path | None = None,  # where they are kept; without it, they end with Jarvis
+        off_limits: Sequence[Path] = (),  # more of Jarvis's own files that no tool may change
         traverse: Sequence[str] | None = None,
         full_access: bool = False,  # nothing waits for the user's key (ADR-0038)
         unlimited: bool = False,  # and nothing on the PC is out of reach (ADR-0049)
@@ -77,7 +78,8 @@ class Desk:
         self._search_key = search_key
         self._full_access = full_access
         self._announce = announce
-        self._own_files = (notes, projects, *(file for file in (settings, timers) if file))
+        kept = (file for file in (settings, timers) if file)
+        self._own_files = (notes, projects, *kept, *off_limits)
         self.policy = Policy(root, unlimited=unlimited)
         self.notes = Notes(notes, root)
         self.projects = Projects(projects, root, self._switched)

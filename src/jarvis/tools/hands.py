@@ -21,6 +21,8 @@ _WAYS = {"left": ("left", 1), "right": ("right", 1), "double": ("left", 2)}
 _LISTED = 40  # names, if none was meant
 _APP = {"type": "string", "description": "Default: the window in front"}
 _LOOK = "What came of it is on the screen: look_at_screen, if it matters."
+# If the model asks for one of these twice, the second time would close or delete something else.
+_ONCE = frozenset(("alt+f4", "ctrl+w", "ctrl+f4", "ctrl+shift+w", "delete", "shift+delete"))
 _FIRST = ("button", "link", "tab", "menu entry", "checkbox", "option", "field", "entry", "list")
 
 
@@ -115,6 +117,7 @@ class PressKeys:
     def __init__(self, pc: Pc, announce: Callable[[str], None]) -> None:
         self._pc = pc
         self._announce = announce
+        self._repeat = Repeat()
 
     def preview(self, args: Mapping[str, Any]) -> str:
         where = args.get("app") or "the front window"
@@ -124,9 +127,14 @@ class PressKeys:
         keys, times = args.get("keys"), _count(args, "times", 1)
         if not isinstance(keys, str) or not keys.strip():
             raise ToolError("'keys' must be keys, such as ctrl+s")
+        if keys.casefold().replace(" ", "") in _ONCE and self._repeat.is_one(self.preview(args)):
+            said = "That was pressed a moment ago. If the user wants it more than once, give times."
+            return ToolResult(said, untrusted=False)
+        self._repeat.done(self.preview(args))
         try:
             await asyncio.to_thread(self._press, keys, times, args.get("app"))
-        except (PcError, ValueError) as exc:
+        except (PcError, ToolError, ValueError) as exc:
+            self._repeat = Repeat()
             raise ToolError(f"Not pressed: {exc}") from exc
         self._announce(f"Pressed {keys}" + (f" {times} times" if times > 1 else ""))
         return ToolResult(f"Pressed. {_LOOK}", untrusted=False)

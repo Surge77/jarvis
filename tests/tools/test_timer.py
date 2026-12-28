@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -24,6 +24,18 @@ async def test_in_minutes_and_at_a_time() -> None:
 
     cancelled = await CancelTimer(timers, shown.append).run({"label": "tea"})
     assert cancelled.output == "Cancelled: green tea."
+    timers.stop()
+
+
+async def test_asked_twice_it_rings_once() -> None:
+    moments = iter([NOW, NOW, NOW + timedelta(seconds=1)])
+    timers = Timers(lambda _: None, lambda: NOW)
+    tool = SetTimer(timers, print, lambda: next(moments, NOW + timedelta(seconds=2)))
+    first = await tool.run({"label": "tea", "minutes": 10})
+    assert await tool.run({"label": "tea", "minutes": 10}) == first
+    assert len(timers.running) == 1
+    await tool.run({"label": "eggs", "minutes": 10})
+    assert len(timers.running) == 2
     timers.stop()
 
 

@@ -163,7 +163,7 @@ async def test_after_the_last_try_it_goes_offline_until_asked() -> None:
     fake.fail_connects = 3  # every try of the first round
     run = await make_run(FAST, fake)
     await wait_until(lambda: run.link.state is LinkState.OFFLINE)
-    assert run.of(Disconnected) == [Disconnected("offline", mid_turn=False)]
+    assert [getattr(lost, "reason", "") for lost in run.of(Disconnected)] == ["offline"]
 
     await run.link.send_text("are you there?")  # kept while offline
     run.link.ensure_ready()

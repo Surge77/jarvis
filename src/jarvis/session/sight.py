@@ -46,8 +46,8 @@ class Sight:
             self._forget()
 
     def _forget(self) -> None:
-        """Not while the answer about the picture has yet to start: it cannot be muted, and would
-        act with the freedom of the next question. That one then stays restricted as well."""
+        """Not while the answer about the picture has yet to start: it cannot be told from that to
+        the next question, and would act with its freedom. So that one stays restricted as well."""
         if not self._link.activity.awaited:
             self._sent_at = None
 

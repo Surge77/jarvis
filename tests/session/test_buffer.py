@@ -65,10 +65,16 @@ def test_push_back_trims_audio_that_arrived_during_the_failed_send() -> None:
     assert buffer.dropped_audio_bytes == BYTES_PER_SECOND
 
 
-def test_whole_turns_outlive_the_cap() -> None:
+def test_whole_turns_outlive_the_cap_and_do_not_use_it_up() -> None:
     buffer = InputBuffer(max_audio_s=1.0)
     turn = Pending("turn", audio=b"\x01" * BYTES_PER_SECOND * 2, text="note")
     buffer.add(turn)
-    buffer.add(Pending("audio", audio=b"\x02" * BYTES_PER_SECOND))
+    later = Pending("audio", audio=b"\x02" * BYTES_PER_SECOND)
+    buffer.add(later)
+    assert drain(buffer) == [turn, later]
 
-    assert drain(buffer) == [turn]
+    buffer.add(turn)
+    buffer.add(Pending("audio", audio=b"\x01\x01"))
+    buffer.add(later)
+    assert drain(buffer) == [turn, later]
+    assert buffer.dropped_audio_bytes == 2

@@ -10,6 +10,7 @@ import math
 from collections.abc import Callable
 
 from jarvis.session.link import Link
+from jarvis.session.notices import USED_UP
 from jarvis.session.ports import Observer
 from jarvis.session.quota import QuotaMeter
 from jarvis.session.settings import SessionSettings
@@ -57,7 +58,7 @@ class Budget:
     def record(self, usage: Usage | OverQuota) -> None:
         if isinstance(usage, OverQuota):
             self.limited = True
-            self._observer.on_notice("Google's free limit is used up for now. Try again shortly.")
+            self._observer.on_notice(USED_UP)
             return
         self.meter.record(usage.total)
         self._last_prompt_tokens = usage.prompt_tokens

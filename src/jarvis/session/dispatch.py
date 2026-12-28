@@ -77,16 +77,15 @@ class _Run:
     acting: bool = False  # a CONTROL or SYSTEM tool is at it: Windows cannot be told to stop
 
     def drop(self) -> None:
-        self.abandoned = True
-        if not self.acting:  # else the model quietly learns what was done, and does not repeat it
-            self.stop()
+        self.abandoned = True  # if it is acting, the model quietly learns what was done
+        self.stop()
 
     def cut_short(self) -> Mapping[str, Any]:
         return {"error": f"{self.half} {STOPPED}"} if self.half else CANCELLED
 
     def stop(self) -> None:
         """Cancel the work in progress. A run that has not started sees its flags instead."""
-        if self.started and not self.known and self.task is not None:
+        if self.started and not self.known and not self.acting and self.task is not None:
             self.task.cancel()
 
 

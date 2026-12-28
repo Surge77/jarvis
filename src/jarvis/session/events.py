@@ -24,8 +24,10 @@ class Connected:
 
 @dataclass(frozen=True)
 class Disconnected:
-    reason: str  # dropped | go_away | idle | request | offline
+    reason: str  # dropped | silent | go_away | idle | request | offline
     mid_turn: bool  # the user or the model was mid-turn: the trace marks it
+    again: bool = False  # what the user said is sent once more, on the next connection
+    why: Exception | None = None  # offline: what went wrong
 
 
 LinkEvent = VoiceEvent | Connected | Disconnected
@@ -47,6 +49,12 @@ class LinkSettings:
     go_away_margin_s: float = 1.0  # reconnect this long before a goAway deadline at the latest
     answer_wait_s: float = 10.0  # how long a finished user turn keeps the connection busy
     poll_s: float = 0.05
+    connect_s: float = 15.0  # the slowest one seen took 9.5 s (ADR-0014)
+    close_s: float = 1.0  # for what had arrived on a connection that is closed
+    send_s: float = 3.0  # and as long as what is sent takes to say
+    # Without a word from the server after a whole turn. In 131 bench turns it reacted to 95% of
+    # those it reacted to at all within 1.3 s, and to the last after 7.7 s.
+    silent_s: float = 8.0
 
 
 class Stop:

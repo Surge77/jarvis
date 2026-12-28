@@ -255,7 +255,7 @@ class Conversation:
         if self._ears.has_turn or self._playback.playing or self._session.busy:
             self._active_at = now
         elif self._session.state is State.THINKING:
-            self._session.hush()  # it was noise, and noise is never answered
+            self._session.give_up()
         elif now - self._active_at >= self._patience_s:
             self._close()
             self._observer.on_notice("Stopped listening: nobody has spoken for a while.")

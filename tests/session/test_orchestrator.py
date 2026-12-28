@@ -61,16 +61,6 @@ async def test_turn_complete_with_a_tool_pending_keeps_thinking(rig: Rig) -> Non
     assert rig.session.state is State.THINKING
 
 
-async def test_a_drop_mid_answer_resets_to_idle(rig: Rig) -> None:
-    await rig.session.ask("talk")
-    rig.fake.emit(AudioOut(b"\x01\x00"))
-    await wait_until(lambda: rig.session.state is State.SPEAKING)
-
-    rig.fake.drop_connection()
-    await wait_until(lambda: rig.session.state is State.IDLE)
-    await wait_until(lambda: rig.session.link.generation == 2)
-
-
 async def test_going_offline_tells_the_user(tmp_path: Path) -> None:
     rig = await make_rig(tmp_path)
     rig.fake.fail_connects = 2

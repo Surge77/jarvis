@@ -37,6 +37,9 @@ All notable changes to this project are recorded here. The format follows
 - Unplug or connect headphones, and Jarvis goes on with what is there. It needed a restart before. ADR-0046.
 - A timer that the model asks for twice in a row rings once, and a second "pause" does not start the music again.
 - Only one Jarvis runs at a time.
+- A question that was lost with its connection is asked again by itself, once. If an answer had begun already, you
+  are told to ask again. ADR-0053.
+- Several things said over Jarvis while it is about to answer are answered together, not one by one.
 - "Hey Jarvis" is ignored while the PC is locked, and locking it ends a conversation.
 
 ### Security
@@ -56,6 +59,13 @@ All notable changes to this project are recorded here. The format follows
 - "Close Chrome" could close a different app. The model repeats a call that has worked, and the
   second one found the next closest name, for example Google Chrome Dev. A name now goes on meaning the
   app that was just closed, and never an app that is not the one meant.
+- On a network that had gone away, the talk key did nothing and the microphone stayed open. ADR-0053.
+- After a short break in the network, Jarvis heard only the end of a sentence, or nothing.
+- The talk key did not cancel an answer that had not started yet: it was spoken anyway, and could still open or close
+  things.
+- A wrong API key was called a network problem. A connection attempt could hang for good, and closing a dead one took
+  10 s.
+- People talking in the room kept Jarvis turned down for as long as it was answering.
 - With Google Chrome and Google Chrome Dev both open, the one in front was closed: both are
   `chrome.exe`.
 - "Notepad++" and "Notepad" are two different names.

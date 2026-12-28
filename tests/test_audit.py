@@ -93,6 +93,19 @@ def test_two_writers_make_one_chain(tmp_path: Path) -> None:
     assert (report.lines, report.problems) == (80, [])
 
 
+def test_json_that_is_no_entry_is_not_one(log: AuditLog) -> None:
+    with log.path.open("a", encoding="utf-8") as file:
+        file.write('[1]\nnull\n{"note": 1}\n')
+    assert len(list(entries(log.path))) == 5
+    assert len(verify(log.path).problems) == 3
+
+
+def test_a_last_line_longer_than_the_part_read_first(log: AuditLog) -> None:
+    log.append("allowed", args="x" * 300_000)
+    log.append("allowed")
+    assert verify(log.path).problems == []
+
+
 def test_a_long_last_line_is_found_again(tmp_path: Path) -> None:
     log = AuditLog(tmp_path / "audit.jsonl")
     log.append("allowed", args="x" * 60_000)

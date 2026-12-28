@@ -15,6 +15,8 @@ from jarvis.tools.web import OpenLink, address
         ("HTTP://LocalHost:3000/a?b=1#c", "http://localhost:3000/a?b=1#c"),
         ("http://[::1]:8000/", "http://[::1]:8000/"),
         ("https://example.com/a%20b?q=x%26y", "https://example.com/a%20b?q=x%26y"),
+        ("example.com/go?to=https://x.org/", "https://example.com/go?to=https://x.org/"),
+        ("https://my_app.example.com./", "https://my_app.example.com/"),
         ('https://example.com/"><é', "https://example.com/%22%3E%3C%C3%A9"),
         ("https://\u0440\u0430ypal.com/", "https://xn--ypal-43d9g.com/"),  # Cyrillic r and a
     ],
@@ -38,6 +40,9 @@ def test_one_plain_spelling(given: str, opened: str) -> None:
         "https://bank.com/\nx",
         "https://bank.com:port/",
         "https://a..b/",
+        "https://a../",
+        "//evil.com/",
+        "javascript://example.com/%0aalert(1)",
         "https:///path",
         "https://exa mple.com",
         "https://" + "a" * 2_000 + ".com",

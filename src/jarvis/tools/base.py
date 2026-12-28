@@ -102,6 +102,19 @@ class Slow(Protocol):
     def timeout_s(self) -> float: ...
 
 
+@runtime_checkable
+class Final(Protocol):
+    """A tool that hands its work to Windows: it cannot be taken back, only be lost sight of."""
+
+    final: bool
+
+
+def goes_on(tool: Tool) -> bool:
+    """Whether what it does goes on when Jarvis stops waiting for it."""
+    handed_over = tool.capability in (Capability.CONTROL, Capability.SYSTEM)
+    return handed_over or isinstance(tool, Final)
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}

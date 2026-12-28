@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import re
+
 from jarvis.confirm import Request, Verdict
 from jarvis.platform.keys import HotkeySpec
 from jarvis.session.ports import State
 
 _BELL = "\a"  # the terminal may be behind another window: it sounds, or flashes in the taskbar
+# Fillers, joiners and variation selectors: printable, says Python, but nothing is seen of them.
+# One selector makes a coloured emoji of the symbol before it (2190 to 2BFF), and stays.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef]"
+    "|(?<![\u2190-\u27ff\u2900-\u2bff\U0001f000-\U0001faff])\ufe0f"
+)
 VERDICTS = {
     Verdict.APPROVED: "Allowed.",
     Verdict.DENIED: "Refused.",
@@ -24,13 +32,13 @@ class Console:
         self._line(f"[{state}]")
 
     def on_notice(self, text: str) -> None:
-        self._line(f"! {text}")
+        self._line(f"! {_lines(text)}")
 
     def on_caption(self, who: str, text: str) -> None:
         if who != self._speaker:
             self._line(f"{who}: ", end="")
             self._speaker = who
-        print(text, end="", flush=True)
+        print(_lines(text), end="", flush=True)
 
     def on_request(self, request: Request, timeout_s: float) -> None:
         approve, deny = self._keys
@@ -52,5 +60,14 @@ class Console:
 
 
 def visible(text: str) -> str:
-    """Control and direction characters written out: they could hide or reorder what is shown."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+    """Characters that cannot be seen written out: they could hide or reorder what is shown."""
+    text = _UNSEEN.sub(_written_out, text)
+    return "".join(c if c.isprintable() else _written_out(c) for c in text)
+
+
+def _written_out(found: str | re.Match[str]) -> str:
+    return (found if isinstance(found, str) else found[0]).encode("unicode_escape").decode()
+
+
+def _lines(text: str) -> str:
+    return "\n".join(map(visible, text.split("\n")))

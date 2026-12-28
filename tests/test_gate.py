@@ -16,8 +16,15 @@ from jarvis.confirm import Verdict
 from jarvis.gate import Gate
 from jarvis.policy import Decision, Policy
 from jarvis.session.dispatch import CANCELLED, RUNNING, WAITING
-from jarvis.tools.base import ToolError
+from jarvis.tools.apps import CloseApp
+from jarvis.tools.base import Capability, ToolError
+from jarvis.tools.type_text import TypeText
+from jarvis.tools.web import OpenLink
 from jarvis.voice.base import ToolCall
+
+
+class HandedOver(ScriptedTool):
+    final = True
 
 
 @pytest.fixture
@@ -217,6 +224,50 @@ async def test_the_log_keeps_no_secrets_no_notes_and_no_novels(desk: Desk) -> No
     assert "peanuts" not in text
     assert "(20 characters)" in text
     assert "5000 characters, sha256" in text
+
+
+async def test_the_log_keeps_no_secrets_inside_lists_either(desk: Desk) -> None:
+    key = "AIza" + "x" * 35
+    desk.call("c1", "look", deep=[{"key": key}], many=["y" * 100] * 1_000, count=3, all=True)
+    await desk.result("c1")
+
+    [allowed, _] = entries(desk.log.path)
+    assert key not in str(allowed)
+    assert len(str(allowed)) < 3_000
+    assert (allowed["args"]["count"], allowed["args"]["all"]) == (3, True)
+
+
+async def test_a_call_that_goes_nowhere_is_in_the_log_too(desk: Desk) -> None:
+    desk.call("c1", "save_note", note="Allergic to peanuts.")
+    await desk.result("c1")
+    desk.call("c2")
+    await desk.shown()
+    desk.call("c3")
+    await desk.result("c3")
+
+    assert desk.events() == ["no such tool", "repeated"]
+    assert "peanuts" not in desk.log.path.read_text(encoding="utf-8")
+
+
+async def test_what_windows_was_asked_to_do_is_not_called_cancelled(tmp_path: Path) -> None:
+    """The talk key ends the waiting, not the action: the window is closing already."""
+    handed = HandedOver(
+        "close", Capability.EXECUTE, output="Closed.", untrusted=False, delay_s=0.05
+    )
+    desk = make(tmp_path, handed)
+    desk.call("c1", "close")
+    await desk.shown()
+    desk.gate.press(approve=True, at=LATER)
+    await wait_until(lambda: handed.runs != [])
+    desk.dispatcher.abandon_all()
+
+    assert await desk.result("c1") == ({"output": "Closed."}, True)  # the model learns it quietly
+    assert desk.events() == ["approved", "done"]
+
+
+@pytest.mark.parametrize("tool", [CloseApp, OpenLink, TypeText])
+def test_these_hand_over_to_windows(tool: type[CloseApp | OpenLink | TypeText]) -> None:
+    assert tool.final
 
 
 async def test_a_failure_is_logged_as_one(desk: Desk) -> None:

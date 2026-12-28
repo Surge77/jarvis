@@ -66,14 +66,30 @@ async def test_a_shortcut_with_arguments_needs_the_key(pc: FakePc) -> None:
 
 
 async def test_the_list_is_read_ahead_and_again_when_a_name_is_new(pc: FakePc) -> None:
-    menu = StartMenu(pc)
+    now = [100.0]
+    menu = StartMenu(pc, clock=lambda: now[0])
     menu.preload()
     assert (await menu.find("calculator")).item == APPS[0]
     assert pc.listed == 1
 
+    now[0] += 60
     pc.apps.append(App("Spotify", "Spotify"))
     assert (await menu.find("spotify")).item == App("Spotify", "Spotify")
     assert pc.listed == 2
+
+
+async def test_three_wrong_names_in_a_row_read_the_list_once(pc: FakePc) -> None:
+    now = [100.0]
+    menu = StartMenu(pc, clock=lambda: now[0])
+    menu.preload()
+    await menu.ready()
+    now[0] += 60
+    for name in ("figma", "figma desktop", "the figma app"):
+        assert (await menu.find(name)).item is None
+    assert pc.listed == 2
+    now[0] += 60
+    await menu.find("figma")
+    assert pc.listed == 3
 
 
 async def test_no_list_is_not_the_same_as_no_app(pc: FakePc) -> None:

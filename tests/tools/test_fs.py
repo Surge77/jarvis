@@ -1,18 +1,22 @@
 """READ tools: useful on normal files, useless to an injected request for secrets."""
 
+import _winapi
 from pathlib import Path
 
 import pytest
 
 from jarvis.policy import Policy
 from jarvis.tokens import estimate_tokens
+from jarvis.tools import fs
 from jarvis.tools.base import Capability, ToolRegistry
 from jarvis.tools.fs import (
     LINES_WITH_MATCH,
     MAX_FILE_BYTES,
+    MAX_LIST_ENTRIES,
     PIECE_TOKENS,
     ListDir,
     ReadFile,
+    clean_lines,
 )
 
 
@@ -143,6 +147,79 @@ async def test_list_dir_hides_sensitive_entries(project: Path) -> None:
 async def test_list_dir_lists_folders_first(project: Path) -> None:
     result = await ListDir(Policy(project)).run({"path": "."})
     assert result.output.splitlines()[0] == "src/"
+
+
+async def test_hidden_entries_are_not_even_counted(project: Path) -> None:
+    crowded = project / "crowded"
+    crowded.mkdir()
+    for n in range(MAX_LIST_ENTRIES):
+        (crowded / f"{n}.md").touch()
+    (crowded / ".env").touch()
+    listed = (await ListDir(Policy(project)).run({"path": "crowded"})).output
+    assert len(listed.splitlines()) == MAX_LIST_ENTRIES
+    assert "cut" not in listed
+    (crowded / "one more.md").touch()
+    listed = (await ListDir(Policy(project)).run({"path": "crowded"})).output
+    assert listed.endswith(f"(cut after {MAX_LIST_ENTRIES} of {MAX_LIST_ENTRIES + 1} entries)")
+
+
+async def test_list_dir_agrees_with_resolve_on_every_name(project: Path, tmp_path: Path) -> None:
+    (tmp_path / "outside").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "outside"), str(project / "leads out"))
+    _winapi.CreateJunction(str(project / "src"), str(project / "leads in"))
+    (project / ".git").mkdir()
+    for name in ("config", "HEAD"):
+        (project / ".git" / name).touch()
+    for policy in (Policy(project), Policy(tmp_path / "outside", unlimited=True)):
+        root = await ListDir(policy).run({"path": str(project)})
+        inner = await ListDir(policy).run({"path": str(project / ".git")})
+        if policy.unlimited:
+            assert "leads out/" in root.output
+        else:
+            assert "leads out" not in root.output
+        assert "leads in/" in root.output
+        assert ".env" not in root.output
+        assert inner.output == "HEAD"
+
+
+async def test_a_file_that_is_too_long_says_what_was_not_searched(project: Path) -> None:
+    (project / "big.log").write_text("fine\n" * 200_000 + "ERROR\n")
+    tool = ReadFile(Policy(project))
+    for args in ({"find": "ERROR"}, {"start_line": 150_000}):
+        result = await tool.run({"path": "big.log", **args})
+        assert result.error
+        assert "only the first 512 kB" in result.output
+
+
+async def test_the_next_piece_is_not_redacted_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cleaned: list[int] = []
+
+    def clean(text: str, *, cut: bool) -> list[str]:
+        cleaned.append(len(text))
+        return clean_lines(text, cut=cut)
+
+    monkeypatch.setattr(fs, "clean_lines", clean)
+    tool = ReadFile(Policy(project))
+    await tool.run({"path": "src/config.py"})
+    again = await tool.run({"path": "src/config.py", "start_line": 1})
+    assert len(cleaned) == 1
+    assert "[REDACTED]" in again.output
+
+    (project / "src" / "config.py").write_text("changed = True\n")
+    assert "changed" in (await tool.run({"path": "src/config.py"})).output
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be", "utf-16-le"])
+async def test_what_powershell_writes_can_be_read(project: Path, encoding: str) -> None:
+    mark = "" if encoding == "utf-16" else "\ufeff"
+    secret = "AIza" + "Sy" + "x" * 33
+    (project / "out.txt").write_bytes(f"{mark}naïve\r\nkey = {secret}\r\n".encode(encoding))
+    result = await ReadFile(Policy(project)).run({"path": "out.txt"})
+    assert "naïve\nkey = [REDACTED]" in result.output
+    (project / "out.txt").write_bytes(b"\xff\xfe\x00\x00a\x00\x00\x00")  # UTF-32
+    assert "binary" in (await ReadFile(Policy(project)).run({"path": "out.txt"})).output
 
 
 async def test_a_crowded_folder_is_cut_short_and_says_so(project: Path) -> None:

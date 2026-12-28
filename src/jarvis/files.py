@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -16,6 +17,8 @@ def write_whole(path: Path, text: str) -> None:
         ) as file:
             temporary = file.name
             file.write(text)
+            file.flush()
+            os.fsync(file.fileno())  # else a power cut can leave the new name on an empty file
         Path(temporary).replace(path)
     except OSError:
         if temporary is not None:

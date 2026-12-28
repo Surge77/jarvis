@@ -135,6 +135,11 @@ class Gate:
             )
         return "Not done: the user refused it with the key. Accept that and do not ask again."
 
+    def turned_away(self, call: ToolCall, why: str, tool: Tool | None = None) -> None:
+        """A call that never came to be decided."""
+        args = _lengths(call.args) if tool is None else _args(tool, call.args)
+        self._note(why, call=call.call_id, tool=_clip(call.name), args=args)
+
     def finished(self, call: ToolCall, outcome: str) -> None:
         """What became of a call that was admitted: done, failed, stopped."""
         self._note(outcome, call=call.call_id, tool=call.name)
@@ -186,8 +191,18 @@ def _changed(tool: Tool, args: Mapping[str, Any], seen: tuple[str, str]) -> str 
 
 def _args(tool: Tool, args: Mapping[str, Any]) -> Any:
     if tool.capability is Capability.NOTES:  # a note the user deletes must not live on in here
-        return {name: f"({len(str(value))} characters)" for name, value in args.items()}
-    return {name: _clip(value) if isinstance(value, str) else value for name, value in args.items()}
+        return _lengths(args)
+    return {_clip(name): _logged(value) for name, value in args.items()}
+
+
+def _lengths(args: Mapping[str, Any]) -> dict[str, str]:
+    return {_clip(name): f"({len(str(value))} characters)" for name, value in args.items()}
+
+
+def _logged(value: object) -> object:
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return _clip(value if isinstance(value, str) else json.dumps(value, default=str))
 
 
 def _clip(text: str) -> str:

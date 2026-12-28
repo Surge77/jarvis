@@ -14,6 +14,7 @@ is read again every time, so an edit counts from the next connection.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
@@ -21,6 +22,13 @@ from pathlib import Path
 from jarvis.files import write_whole
 from jarvis.redact import redact
 
+# "My password is hunter2": nothing about hunter2 itself says so. It has a digit in it, or a mark in
+# the middle, unlike "the token is refreshed hourly".
+_TOLD_SECRET = re.compile(
+    r"\b(?:pass(?:word|code|phrase|wd)?|pin|secret|token|(?:api|access|secret)[ -]?key)s?\b"
+    r"(?:\s+(?:is|are)\b|\s*[=:])\s*['\"]?(?=\S*(?:\d|\w[^\w\s'.,-]\w))\S{4,}",
+    re.IGNORECASE,
+)
 MAX_NOTE_CHARS = 300
 MAX_TOLD_CHARS = 4_000  # about 1k tokens, billed with every turn (ADR-0017)
 
@@ -73,7 +81,7 @@ class Notes:
             raise NotesError("There is nothing to remember.")
         if len(note) > MAX_NOTE_CHARS:
             raise NotesError(f"A note can have {MAX_NOTE_CHARS} characters at most. Shorten it.")
-        if redact(note).found:
+        if redact(note).found or _TOLD_SECRET.search(note):
             raise NotesError("That looks like a password or key. Jarvis does not store those.")
         lines = self._read()
         kept = {about: self._under(lines, about) for about in About}

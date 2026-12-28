@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from fnmatch import translate
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from jarvis.tools.base import Capability
 
@@ -117,26 +118,46 @@ class Policy:
         if candidate is None or not (inside or self.unlimited):
             raise PathDeniedError(f"{path!r} is outside the project")
         relative = PurePosixPath(candidate.relative_to(root if inside else candidate.anchor))
-        for part in relative.parts:
-            # ':' names an NTFS alternate data stream; Windows silently drops trailing dots
-            # and spaces. Either can make a name look harmless and open something else.
-            if ":" in part or part.endswith((".", " ")):
-                raise PathDeniedError(f"{path!r} is not a plain file path")
+        if not all(_is_plain(part) for part in relative.parts):
+            raise PathDeniedError(f"{path!r} is not a plain file path")
         if is_sensitive(relative):
             raise PathDeniedError(f"{path!r} may hold secrets; Jarvis never touches it")
         return candidate
+
+    def tellable(self, folder: Path, listing: Iterable[os.DirEntry[str]]) -> list[os.DirEntry[str]]:
+        """What of a folder that `resolve` has allowed it would allow too. Asking `resolve` takes
+        Windows a millisecond for each name, and only a link can lead elsewhere."""
+        root = self.project_root.resolve()
+        within = folder.relative_to(root if folder.is_relative_to(root) else folder.anchor)
+        start = PurePosixPath(within)
+        return [entry for entry in listing if self._is_tellable(entry, start / entry.name)]
+
+    def _is_tellable(self, entry: os.DirEntry[str], relative: PurePosixPath) -> bool:
+        if os.path.islink(entry.path) or os.path.isjunction(entry.path):  # noqa: PTH114
+            try:
+                self.resolve(entry.path)
+            except PathDeniedError:
+                return False
+        return _is_plain(entry.name) and not is_sensitive(relative)
 
     def resolve_new(self, path: str) -> Path:
         """The same for a file to be created."""
         candidate = self.resolve(path)
         odd = any(c in '<>"|?*' or not c.isprintable() for c in path)
-        if odd or candidate == self.project_root.resolve() or candidate.is_reserved():
+        reserved = any(PureWindowsPath(part).is_reserved() for part in candidate.parts)
+        if odd or reserved or candidate == self.project_root.resolve():
             raise PathDeniedError(f"{path!r} is not a file name")
         # As asked for and as resolved, root included: neither a link nor the root may hide it.
         parts = (*candidate.parts, *PurePosixPath(path.replace("\\", "/")).parts)
         if ".git" in (part.lower() for part in parts):  # a hook in there runs by itself
             raise PathDeniedError("Jarvis creates nothing inside .git")
         return candidate
+
+
+def _is_plain(part: str) -> bool:
+    """':' names an NTFS alternate data stream; Windows silently drops trailing dots and spaces.
+    Either can make a name look harmless and open something else."""
+    return ":" not in part and not part.endswith((".", " "))
 
 
 def leaves(path: Path, drive: str, more_links: int = 20) -> bool:

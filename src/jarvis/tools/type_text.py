@@ -29,6 +29,7 @@ class TypeText:
         "punctuation, and a list on lines of its own. Name the app if they do."
     )
     capability = Capability.EXECUTE
+    final = True
     parameters: Mapping[str, Any] = {
         "type": "object",
         "properties": {

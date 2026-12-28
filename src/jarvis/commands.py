@@ -52,7 +52,7 @@ def print_notes(notes: Notes) -> int:
     for about, lines in told.items():
         if lines:
             print(f"\n{TITLES[about]}")
-            print("\n".join(f"  - {line}" for line in lines))
+            print("\n".join(f"  - {visible(line)}" for line in lines))
     if not any(told.values()):
         print('Nothing yet. Say "remember that ..." in a conversation.')
     if notes.left_out:
@@ -88,7 +88,8 @@ def print_audit(path: Path, *, check: bool) -> int:
     if not check:
         for entry in logged[-_LAST:]:
             what = next((entry[key] for key in _TELLING if entry.get(key)), "")
-            line = f"{entry.get('time')}  {entry.get('event'):<11} {entry.get('tool', '')}  {what}"
+            event = str(entry.get("event"))
+            line = f"{entry.get('time')}  {event:<11} {entry.get('tool', '')}  {what}"
             print(visible(line.rstrip()))
     for problem in report.problems:
         print(f"PROBLEM: {problem}")

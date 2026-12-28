@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from io import FileIO
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 START = "0" * 64  # what the first line names as the one before it
 _LINE = re.compile(rb'(\{.*"prev": "([0-9a-f]{64})"), "hash": "([0-9a-f]{64})"\}')
@@ -90,7 +90,8 @@ def entries(path: Path) -> Iterator[dict[str, Any]]:
     """What the log says, skipping damaged lines."""
     for line in _lines(path):
         with contextlib.suppress(ValueError):  # JSONDecodeError and UnicodeDecodeError are ones
-            yield json.loads(line)
+            if isinstance(entry := json.loads(line), dict):
+                yield cast("dict[str, Any]", entry)
 
 
 def _lines(path: Path) -> list[bytes]:
@@ -112,9 +113,13 @@ def _link(line: bytes) -> str:
 
 def _last_line(file: FileIO) -> bytes:
     size = file.seek(0, os.SEEK_END)
-    file.seek(max(0, size - _TAIL_BYTES))
-    lines = file.readall().splitlines(keepends=True)
-    return lines[-1] if lines else b""
+    tail = _TAIL_BYTES
+    while True:
+        file.seek(max(0, size - tail))
+        lines = file.readall().splitlines(keepends=True)
+        if len(lines) > 1 or tail >= size:  # else it may begin before the tail
+            return lines[-1] if lines else b""
+        tail *= 4
 
 
 def _sha(data: bytes) -> str:

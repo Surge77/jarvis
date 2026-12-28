@@ -71,6 +71,19 @@ async def test_speech_is_refused_at_the_quota_limit_too(rig: Rig) -> None:
     assert rig.fake.sent_kinds() == []
 
 
+async def test_a_question_that_outlasts_the_limit_is_answered(rig: Rig) -> None:
+    await exhaust_quota(rig)
+    assert rig.session.voice_onset() is Onset.REFUSED
+    await rig.session.send_audio(b"\x01\x00")
+    await rig.session.send_audio(b"\x02\x00")
+    rig.session.budget.meter = QuotaMeter()  # the minute is over
+    await rig.session.end_turn()
+
+    [sent] = rig.fake.sent
+    assert sent.payload[0] == b"\x01\x00\x02\x00"
+    assert rig.session.state is State.THINKING
+
+
 async def test_the_key_silences_jarvis_even_at_the_quota_limit(rig: Rig) -> None:
     await rig.session.ask("talk")
     rig.fake.emit(AudioOut(b"\x01\x00"))

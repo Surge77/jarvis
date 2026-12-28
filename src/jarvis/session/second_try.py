@@ -17,7 +17,8 @@ from collections.abc import Callable
 
 from jarvis.session.events import LinkState
 from jarvis.session.link import Link
-from jarvis.voice.base import AudioOut, HeardText, SaidText, ToolCall
+from jarvis.session.unanswered import LATE
+from jarvis.voice.base import AudioOut, HeardText, Picture, SaidText, ToolCall
 
 MAX_APOLOGIES = 2
 _MAX_BYTES = 30 * 16_000 * 2  # half a minute: the latest is what counts
@@ -69,6 +70,13 @@ class SecondTry:
         while self._size > _MAX_BYTES:
             self._size -= len(self._speech.popleft())
 
+    async def send_late(self, picture: Picture | None) -> None:
+        """None of the turn has gone out yet: the quota did not cover it when it began."""
+        pcm = b"".join(self._speech)
+        self.drop()
+        if pcm:
+            await self._link.send_turn(pcm, LATE, picture)
+
     def turn_ended(self) -> None:
         """Call once the end is on its way: the wait counts from its delivery."""
         pcm, called = b"".join(self._speech), self._called
@@ -116,8 +124,9 @@ class SecondTry:
     async def _watch(self, pcm: bytes, note: str) -> None:
         # `preparing` lasts 1.5 s from when the turn was delivered. In 670 bench turns, 99% of
         # those that were understood showed it within 0.5 s.
-        while (  # noqa: ASYNC110 - three things to wait for, none of them an event
+        while (  # noqa: ASYNC110 - four things to wait for, none of them an event
             self._link.state is not LinkState.READY
+            or len(self._link.buffer) > 0
             or self._link.activity.preparing
             or self._floor_taken()
         ):

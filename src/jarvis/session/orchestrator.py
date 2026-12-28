@@ -4,12 +4,9 @@
       ▲                                         │ tool calls pending        │
       └───────────── turn complete, nothing pending ◀──────────────────────┘
 
-The hotkey and the audio layer call it, the task suite uses `ask`, and the `Link` brings events.
-
 Barge-in is two-stage (ADR-0015, ADR-0022): a local voice onset over playback only ducks it, and
-playback is flushed once the voice detector confirms it was the user, not Jarvis's echo. A dismissed
-onset, or none confirmed within `duck_hold_s`, brings the volume back. What the user said goes to
-the server whole, once they have finished (ADR-0023).
+playback is flushed once the voice detector confirms it was the user. A dismissed onset, or none
+confirmed within `duck_hold_s`, brings the volume back. What they said goes out whole (ADR-0023).
 """
 
 from __future__ import annotations
@@ -22,10 +19,11 @@ from collections.abc import Callable
 from jarvis.gate import Gate
 from jarvis.session.budget import Budget
 from jarvis.session.dispatch import ToolDispatcher
-from jarvis.session.ducking import Ducker
 from jarvis.session.events import Connected, Disconnected, LinkEvent, LinkSettings
+from jarvis.session.floor import Floor
 from jarvis.session.interruption import Interruption
 from jarvis.session.link import Link
+from jarvis.session.notices import notice
 from jarvis.session.ports import Observer, Onset, QuietObserver, Speaker, State
 from jarvis.session.second_try import SecondTry
 from jarvis.session.settings import SessionSettings
@@ -61,23 +59,20 @@ class Session:
         link_settings: LinkSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.settings = settings = settings or SessionSettings()
+        settings = settings or SessionSettings()
         self._speaker = speaker
-        self._ducker = Ducker(speaker, self.settings.duck_hold_s)
         self._observer = observer or QuietObserver()
         self.understood = 0  # turns of the user's the server made out words in
         self.link = Link(backend, link_settings, busy=self._occupied, clock=clock)
+        self._floor = Floor(speaker, self.link, settings.duck_hold_s)
         self.sight = Sight(self.link, lambda: self.understood)
         send, saw = self.link.send_tool_result, self.sight.in_play
-        self.dispatcher = ToolDispatcher(
-            registry, gate, send, saw_screen=saw, timeout_s=self.settings.tool_timeout_s
-        )
-        self.budget = Budget(self.link, self._observer, self.settings, clock)
-        self._interruption = Interruption(self.link, self._mute_old_answer, self.sight, settings)
-        self.second_try = SecondTry(self.link, self.budget.admit, lambda: self._user_talking)
+        timeout_s = settings.tool_timeout_s
+        self.dispatcher = ToolDispatcher(registry, gate, send, saw_screen=saw, timeout_s=timeout_s)
+        self.budget = Budget(self.link, self._observer, settings, clock)
+        self._interruption = Interruption(self.link, self._floor.cut_off, self.sight, settings)
+        self.second_try = SecondTry(self.link, self.budget.admit, lambda: self._floor.taken)
         self.state = State.IDLE
-        self._muted = False  # drop the rest of an answer the user cut off
-        self._user_talking = False  # between the local detector's onset and end of speech
         self._consumer: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -87,7 +82,7 @@ class Session:
             self._consumer = asyncio.create_task(self._consume(), name="session")
 
     async def close(self) -> None:
-        self._ducker.cancel()
+        self._floor.cancel()
         await self._interruption.aclose()
         await self.second_try.aclose()
         await self.dispatcher.aclose()
@@ -108,27 +103,35 @@ class Session:
         return True
 
     async def send_audio(self, pcm: bytes) -> None:
+        self.second_try.record(pcm)
         if not self.budget.refused:
-            self.second_try.record(pcm)
             await self.link.send_audio(pcm, self.sight.goes_out(self.sight.take()))
 
     async def end_turn(self) -> None:
         """Local voice detection decided the user finished (ADR-0013)."""
-        self._user_talking = False
+        self._floor.speech = None
+        self._floor.next_question()
+        held_back, picture = self.budget.refused, self.sight.take()
         self.sight.discard()
-        if self.budget.refused:
+        if held_back and not self.budget.admit():
+            self.second_try.drop()
             return
+        if held_back:  # none of it has gone out, and by now the quota says yes
+            self._listen()
         if self.state is State.LISTENING:
             self._set(State.THINKING)
-        await self.link.end_turn()
-        self.second_try.turn_ended()
+        if held_back:
+            await self.second_try.send_late(self.sight.goes_out(picture))
+        else:
+            await self.link.end_turn()
+            self.second_try.turn_ended()
 
     def finish_barge_in(self, pcm: bytes) -> None:
         """The user finished what they said over Jarvis: all of it, as one turn."""
         if not self.budget.admit():  # they stopped Jarvis, but it cannot answer them
             self.hush()
             return
-        self._user_talking = False
+        self._floor.speech = None
         self._interruption.finish(pcm)
         self.sight.discard()
         if self.state is State.LISTENING:
@@ -138,6 +141,7 @@ class Session:
         """A whole user turn as text (the task suite, ADR-0009)."""
         if not self.begin_turn():
             return False
+        self._floor.next_question()
         await self.link.send_text(text, self.sight.goes_out(picture, typed=True))
         self._set(State.THINKING)
         return True
@@ -146,10 +150,12 @@ class Session:
         """Stop talking and listening, and drop whatever the last turn was still doing."""
         self._silence()
         self.link.activity.write_off()
-        if self.link.activity.user_talking:  # the microphone went away in mid-sentence
-            self.link.activity.user_finishes()
-            self.link.recycle("unfinished turn")  # or the next question would be added to it
         self._set(State.IDLE)
+
+    def give_up(self) -> None:
+        """Nothing came for so long that it was noise, and noise is never answered."""
+        self.hush()
+        self._floor.muted = False  # should something come after all, the user hears it
 
     @property
     def busy(self) -> bool:
@@ -166,31 +172,35 @@ class Session:
 
         Over playback the quota is not checked: letting the user stop Jarvis comes first.
         """
-        self._user_talking = True
+        onset = Onset.TURN
         if self._speaker.playing or self.state in (State.SPEAKING, State.THINKING):
-            self._ducker.duck()  # maybe echo, a cough, the room: wait for the detector to confirm
-            return Onset.OVER_JARVIS
-        if not sure:
-            return Onset.UNSURE
-        if not self.budget.admit():
-            return Onset.REFUSED
-        self.sight.next_turn()
-        self.dispatcher.abandon_unasked()
-        self._listen()
-        return Onset.TURN
+            onset = Onset.OVER_JARVIS
+            self._floor.duck()
+        elif not sure:
+            onset = Onset.UNSURE
+        elif not self.budget.admit():
+            onset = Onset.REFUSED
+        else:
+            self.sight.next_turn()
+            self.dispatcher.abandon_unasked()
+            self._listen()
+        self._floor.speech = onset
+        return onset
 
     def confirm_barge_in(self) -> None:
         """The user's: they take the floor, and the answer still streaming in is dropped."""
         self.sight.next_turn()
         self.second_try.drop()
         self._interruption.begin(self._speaker.unplayed)
-        self._yield_floor()
+        self._floor.silence()
+        self.dispatcher.abandon_unasked()
+        self._set(State.LISTENING)
         self.budget.refused = False
 
     def dismiss_barge_in(self) -> None:
         """It was not the user: Jarvis carries on at full volume."""
-        self._user_talking = False
-        self._ducker.restore()
+        self._floor.speech = None
+        self._floor.restore()
 
     # --- the server's side -----------------------------------------------------------------
 
@@ -202,16 +212,14 @@ class Session:
                 log.exception("failed to handle %r", type(event).__name__)
 
     def _handle(self, event: LinkEvent) -> None:
-        cut_off = self._muted or self._interruption.open  # the rest of an answer nobody wants
+        cut_off = self._floor.muted or self._interruption.open  # the rest of an answer nobody wants
         self.second_try.observe(event, cut_off=cut_off)
         match event:
             case AudioOut() | SaidText() | ToolCall() if cut_off:
                 if isinstance(event, ToolCall):
                     self.dispatcher.submit(event, self.link.generation, abandoned=True)
             case AudioOut(pcm=pcm):
-                if self._user_talking and not self._ducker.active:
-                    self._ducker.duck()  # it answers half a sentence: the user went on talking
-                self._speaker.play(pcm)
+                self._floor.play(pcm)
                 self._interruption.voiced += len(pcm)
                 if self.state is not State.LISTENING:
                     self._set(State.SPEAKING)
@@ -228,17 +236,22 @@ class Session:
             case ToolCallCancelled(call_ids=ids):
                 self.dispatcher.withdraw(ids)
             case Interrupted():
-                self._muted = False
-                self._yield_floor()
+                self._floor.muted = False
+                self._floor.silence()
+                self.dispatcher.abandon_unasked()
+                # It must not reopen a turn the user has finished since, or a closed microphone.
+                finished = self.state is State.THINKING and not self._floor.taken
+                if self.state is not State.IDLE and not finished:
+                    self._set(State.LISTENING)
             case TurnComplete():
                 self.dispatcher.turn_over()
-                self._muted = False
+                self._floor.muted = False
                 if self.state is not State.LISTENING:
                     self._set(self._at_rest())
             case Usage() | OverQuota():
                 self.budget.record(event)
-            case Disconnected(reason=reason):
-                self._on_disconnect(reason)
+            case Disconnected():
+                self._on_disconnect(event)
             case Connected(generation=generation, resumed=resumed, reason=reason):
                 log.info("connected #%d (%s, resumed=%s)", generation, reason, resumed)
                 if not resumed:
@@ -246,23 +259,15 @@ class Session:
             case _:
                 pass
 
-    def _yield_floor(self) -> None:
-        self._speaker.flush()
-        self._ducker.restore()
-        # The server's `interrupted` follows a confirmed barge-in: it must not reopen a turn the
-        # user has finished since. A barge-in confirmed while Jarvis was thinking is still talking.
-        finished = self.state is State.THINKING and not self._user_talking
-        self.dispatcher.abandon_unasked()
-        self._set(State.THINKING if finished else State.LISTENING)
-
-    def _on_disconnect(self, reason: str) -> None:
-        self._muted = False  # the answer being dropped ended with its connection
-        if reason == "offline":
-            self._observer.on_notice("Cannot reach the voice service. Press the talk key to retry.")
+    def _on_disconnect(self, lost: Disconnected) -> None:
+        self._floor.muted = False  # the answer being dropped ended with its connection
         self.dispatcher.abandon_all()  # results bound to the old connection cannot be delivered
-        if self.state in (State.THINKING, State.SPEAKING):
+        waiting = self.state in (State.THINKING, State.SPEAKING)
+        if text := notice(lost, waiting=waiting):
+            self._observer.on_notice(text)
+        if waiting and not lost.again:  # else what the user said goes out once more
             self.second_try.drop()
-            self._set(State.IDLE)
+            self._set(State.SPEAKING if self._speaker.playing else State.IDLE)
 
     def _listen(self) -> None:
         self.link.cold = False
@@ -271,18 +276,13 @@ class Session:
         self._set(State.LISTENING)
 
     def _silence(self) -> None:
-        if self._speaker.playing:
-            self._speaker.flush()
-        self._ducker.restore()
-        self._user_talking = False
+        self._floor.clear()
         self.sight.drop()
         self._interruption.drop()
         self.second_try.drop()
-        self._mute_old_answer()  # even with nothing queued yet: more may be coming
+        self.link.forget_input()
+        self._floor.cut_off_all()  # even with nothing queued yet: more may be coming
         self.dispatcher.abandon_all()
-
-    def _mute_old_answer(self) -> None:
-        self._muted = self.link.generating  # until interrupted or complete
 
     def _at_rest(self) -> State:
         """The state once the model's turn is over: what the user still hears or waits for."""

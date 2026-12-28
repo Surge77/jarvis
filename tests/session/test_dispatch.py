@@ -170,6 +170,19 @@ async def test_a_call_the_server_withdrew_gets_no_answer(tmp_path: Path) -> None
     assert sender.results == []
 
 
+async def test_a_withdrawn_call_that_acts_already_is_not_cut_off(tmp_path: Path) -> None:
+    """Windows goes on, so the log must not say that it was stopped (ADR-0028)."""
+    tool = ScriptedTool(capability=Capability.CONTROL, delay_s=0.02)
+    dispatcher, sender = make(tmp_path, tool)
+    dispatcher.submit(ToolCall("c1", "probe"), 1)
+    await wait_until(lambda: tool.runs != [])
+    dispatcher.withdraw(["c1"])
+    await finish(dispatcher)
+
+    assert tool.cancelled == 0
+    assert sender.results == []
+
+
 async def test_an_undeliverable_result_is_not_counted_as_sent(tmp_path: Path) -> None:
     dispatcher, sender = make(tmp_path, ScriptedTool(), deliver=False)
 

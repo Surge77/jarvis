@@ -51,6 +51,17 @@ async def test_the_key_while_talking_ends_the_turn_at_once(rig: Rig) -> None:
     assert rig.streams.live
 
 
+async def test_a_network_that_is_gone_holds_up_neither_the_key_nor_the_microphone(rig: Rig) -> None:
+    await rig.press()
+    rig.fake.stalled = True
+    await rig.hear(SPEECH, 1.0)
+    await rig.press()  # "that's all"
+    assert rig.session.state is State.THINKING
+    await rig.press()  # never mind
+    assert rig.session.state is State.LISTENING
+    assert rig.conversation.dropped_frames == 0
+
+
 async def test_the_key_interrupts_jarvis_and_listens(rig: Rig) -> None:
     await rig.press()
     await rig.hear(SPEECH, 0.5)

@@ -106,7 +106,7 @@ class Rig:
 
 
 async def settle() -> None:
-    for _ in range(20):
+    for _ in range(300):  # each chunk of speech takes the sender a round
         await asyncio.sleep(0)
 
 

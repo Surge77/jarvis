@@ -58,3 +58,4 @@ by editing history.
 | [0050](0050-hands-and-a-second-look.md) | Hands for any app, and a second look at what they do | accepted |
 | [0051](0051-administrator-if-the-user-wants-it.md) | Administrator rights, if the user wants them | accepted |
 | [0052](0052-tasks-in-the-users-chrome.md) | Whole tasks in the user's own Chrome | accepted |
+| [0053](0053-nobody-waits-for-the-network.md) | Nobody waits for the network, and a lost question is asked again | accepted |

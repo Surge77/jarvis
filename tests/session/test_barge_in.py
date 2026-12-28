@@ -41,6 +41,21 @@ async def test_a_cough_only_ducks_for_a_moment(tmp_path: Path) -> None:
     await rig.session.close()
 
 
+async def test_people_who_go_on_talking_do_not_keep_jarvis_down(tmp_path: Path) -> None:
+    """They are never confirmed, and never dismissed until they stop."""
+    rig = await make_rig(tmp_path, duck_hold_s=0.02)
+    await rig.session.ask("talk")
+    rig.fake.emit(AudioOut(b"\x01\x00"))
+    await wait_until(lambda: rig.speaker.playing)
+    rig.session.voice_onset()
+    await wait_until(lambda: not rig.speaker.ducked)
+
+    rig.fake.emit(AudioOut(b"\x02\x00"))
+    await wait_until(lambda: len(rig.speaker.played) == 2)
+    assert not rig.speaker.ducked
+    await rig.session.close()
+
+
 async def test_a_confirmed_barge_in_hands_over_the_floor(rig: Rig) -> None:
     rig.tool.delay_s = 5
     await rig.session.ask("check and tell me")

@@ -95,8 +95,8 @@ async def test_an_interruption_waits_for_an_answer_that_is_about_to_start(rig: R
 
     rig.fake.emit(AudioOut(b"\x01\x00"), SaidText("The old answer"))
     await wait_until(lambda: turns(rig) != [])
-    pcm, note = turns(rig)[0]
-    assert pcm == SAID
+    [(pcm, note)] = turns(rig)
+    assert pcm == SAID + b"\x06\x00"  # both in one: the server would be deaf after the first
     assert "before the user heard any" in note
     assert rig.speaker.played == []
 

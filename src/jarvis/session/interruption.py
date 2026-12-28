@@ -21,6 +21,7 @@ from jarvis.session.sight import Sight
 from jarvis.voice.base import Picture
 
 _POLL_S = 0.02
+_MAX_BYTES = 30 * 16_000 * 2  # half a minute: the latest is what counts
 _QUOTED_CHARS = 200  # the end of what was heard is enough to find the place
 
 
@@ -79,7 +80,10 @@ class Interruption:
             if self._link.activity.preparing:
                 await asyncio.sleep(_POLL_S)
                 continue
-            pcm, picture = self._waiting.pop(0)
+            # All of it as one turn: the server is as deaf after each, and bills each in full.
+            pcm = b"".join(said for said, _ in self._waiting)[-_MAX_BYTES:]
+            picture = next((p for _, p in reversed(self._waiting) if p is not None), None)
+            self._waiting.clear()
             note = note_for(self._heard, knows_voice=self._knows_voice)
             self.forget_answer()
             self._on_send()

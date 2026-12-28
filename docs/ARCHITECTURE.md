@@ -149,14 +149,18 @@ src/jarvis/
   session/
     orchestrator.py     turns and states, barge-in, quota decisions
     ports.py            states, and the Speaker and Observer protocols
-    link.py             warm connection: resumption, goAway, idle recycle, backoff
+    link.py             warm connection: resumption, goAway, backoff, one task that sends
+    renewal.py          when a connection is due to be replaced
+    unanswered.py       what the user said last, for when its connection is lost
+    notices.py          what the user is told when the connection goes
+    floor.py            who has the floor: talking, muted, turned down
     ducking.py          volume down on a possible barge-in, back up if it was nothing
     interruption.py     what was said over Jarvis, sent whole with a note on what was heard
     second_try.py       a turn the server made nothing of, sent once more, whole
     recap.py            what was said lately, for a connection that cannot have the history
     activity.py         whether a turn is in progress, so the link knows when to reconnect
     events.py           link states, settings and boundary events
-    buffer.py           input kept in order while no connection is ready
+    buffer.py           input kept in order until it is on its way
     dispatch.py         tool calls through the gate; cancellation and SILENT results
     answer.py           what the model gets for one call: a result, or a result and a picture
     batch.py            the calls of one turn of the model: one answer for all their results

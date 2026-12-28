@@ -115,9 +115,7 @@ async def test_the_key_withdraws_a_picture_that_waits_for_the_connection(tmp_pat
     session.link.state = LinkState.CONNECTING
     await speak(rig)  # both wait now
     session.hush()
-    waiting = session.link.buffer.pop()
-    assert waiting.kind == "audio"
-    assert waiting.picture is None
+    assert len(session.link.buffer) == 0
     await session.close()
 
 
@@ -144,7 +142,9 @@ async def test_an_answer_still_to_come_keeps_the_restriction(tmp_path: Path) -> 
     await wait_until(lambda: session.understood == 1)
 
     session.link.activity.write_off()  # it takes longer than anybody waits
-    assert session.begin_turn()  # the key, before the answer has started: it cannot be muted
+    assert session.begin_turn()  # the key, before the answer has started
+    await speak(rig)
+    await session.end_turn()  # from here on it cannot be told from the answer to this
     assert await refused(rig, "a")
     await session.close()
 

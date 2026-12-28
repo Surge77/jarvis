@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +24,13 @@ from jarvis.session.answer import Answer
 from jarvis.session.dispatch import ToolDispatcher
 from jarvis.talk import SetupError, TalkOptions, _talk  # pyright: ignore[reportPrivateUsage]
 from jarvis.toolbox import Desk
-from jarvis.tools.base import Capability
+from jarvis.tools.base import Capability, ToolError
 from jarvis.voice.base import ToolCall
 
 NEW = {"run_command", "delete_files", "click", "press_keys", "scroll"}
 
 
-def desk(tmp_path: Path, *, unlimited: bool) -> Desk:
+def desk(tmp_path: Path, *, unlimited: bool, off_limits: Sequence[Path] = ()) -> Desk:
     root = tmp_path / "shop"
     root.mkdir(exist_ok=True)
     return Desk(
@@ -38,9 +39,26 @@ def desk(tmp_path: Path, *, unlimited: bool) -> Desk:
         print,
         notes=tmp_path / "n.md",
         projects=tmp_path / "p.txt",
+        off_limits=off_limits,
         full_access=True,
         unlimited=unlimited,
     )
+
+
+async def test_its_log_and_the_voice_stay_as_they_are(tmp_path: Path) -> None:
+    log, voice = tmp_path / "audit.jsonl", tmp_path / "voice.json"
+    log.write_text("one line", encoding="utf-8")
+    tools = desk(tmp_path, unlimited=True, off_limits=(log, voice)).tools()
+    for name, args in (
+        ("edit_file", {"path": str(log), "old": "one", "new": "no"}),
+        ("create_file", {"folder": "project", "name": str(voice), "text": "x"}),
+        ("delete_files", {"paths": [str(log)]}),
+        ("delete_files", {"paths": [str(tmp_path / "*.jsonl")]}),
+    ):
+        tool = tools.get(name)
+        assert tool is not None
+        with pytest.raises(ToolError, match="own files"):
+            await tool.run(args)
 
 
 def test_only_then_there_are_tools_for_everything(tmp_path: Path) -> None:

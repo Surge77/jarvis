@@ -65,4 +65,5 @@ def test_what_an_administrator_opens_has_the_users_rights(monkeypatch: pytest.Mo
     for rights in (True, False):
         monkeypatch.setattr(shell, "is_admin", lambda rights=rights: rights)
         shell.open_url("https://example.com/?a=1&b=2")
-    assert ran[0][0].endswith("explorer.exe") and ran[0][1] == opened[0]
+    # Without the quotes, Explorer shows the documents instead of an address with "=".
+    assert ran[0].endswith(f'explorer.exe" "{opened[0]}"')

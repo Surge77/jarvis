@@ -34,6 +34,7 @@ All notable changes to this project are recorded here. The format follows
 ### Changed
 
 - Unplug or connect headphones, and Jarvis goes on with what is there. It needed a restart before. ADR-0046.
+- A timer that the model asks for twice in a row rings once.
 - Only one Jarvis runs at a time.
 - "Hey Jarvis" is ignored while the PC is locked, and locking it ends a conversation.
 

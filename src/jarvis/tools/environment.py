@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 
@@ -21,3 +22,9 @@ def for_others(ours: Mapping[str, str]) -> dict[str, str]:
     }
     # CI: test runners that would wait for changes run once instead.
     return kept | {"CI": "1", "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+def spelled_out(path: str) -> str:
+    """The path that `~\\x`, `%TEMP%\\x` or, as in PowerShell, `$env:TEMP\\x` stands for."""
+    path = re.sub(r"\$(?:env:(\w+)|\{env:(\w+)\})", r"%\1\2%", path, flags=re.IGNORECASE)
+    return os.path.expanduser(os.path.expandvars(path))  # noqa: PTH111 - "~" only at the start

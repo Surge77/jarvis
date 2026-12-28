@@ -15,7 +15,10 @@ def start(what: str) -> None:
     The callers decide what may be started."""
     if is_admin():
         windows = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
-        subprocess.Popen([str(windows / "explorer.exe"), what])  # noqa: S603 - no shell
+        # In quotes: without them, Explorer takes an address with "=" or "," for options of its own
+        # and shows the documents instead.
+        quoted = what.replace('"', "%22")
+        subprocess.Popen(f'"{windows / "explorer.exe"}" "{quoted}"')  # noqa: S603 - no shell
     else:
         os.startfile(what)  # noqa: S606
 

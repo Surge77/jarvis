@@ -66,6 +66,53 @@ async def test_a_long_one_goes_on_and_can_be_stopped(tmp_path: Path) -> None:
     assert len(told) == 1
 
 
+async def test_two_long_ones_are_both_told(tmp_path: Path) -> None:
+    tool, told = make(tmp_path, patience_s=0.05)
+    await tool.run({"command": "'first'"})
+    await tool.run({"command": "Start-Sleep 60"})
+    about = (await tool.run({"running": "result"})).output
+    assert about.startswith("It is still running.") and "Also still running: 'first'" in about
+    async with asyncio.timeout(60):
+        while not told:  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+    assert told == ["A command is done: 'first'"]
+    assert (await tool.run({"running": "stop"})).output == "It is stopped: Start-Sleep 60"
+
+
+async def test_stop_means_the_last_that_still_runs(tmp_path: Path) -> None:
+    tool, told = make(tmp_path, patience_s=0.05)
+    await tool.run({"command": "Start-Sleep 60"})
+    await tool.run({"command": "'second'"})
+    async with asyncio.timeout(60):
+        while not told:  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+    assert "Also still running: Start-Sleep 60" in (await tool.run({"running": "result"})).output
+    assert (await tool.run({"running": "stop"})).output == "It is stopped: Start-Sleep 60"
+
+
+async def test_one_the_user_talked_over_is_told_too(tmp_path: Path) -> None:
+    tool, told = make(tmp_path)
+    call = asyncio.create_task(tool.run({"command": "'x'"}))
+    await asyncio.sleep(0.02)
+    call.cancel()
+    await asyncio.wait([call])
+    async with asyncio.timeout(60):
+        while not told:  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+    assert told == ["A command is done: 'x'"]
+
+
+def test_the_folder_may_be_written_as_people_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "home" / "x").mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    tool, _ = make(tmp_path)
+    for folder in ("~\\x", "$env:USERPROFILE\\x", "${env:userprofile}/x", "%USERPROFILE%\\x"):
+        shown = tool.preview({"command": "dir", "folder": folder})
+        assert Path(shown.rpartition("\nin ")[2]) == tmp_path / "home" / "x"
+
+
 async def test_quitting_stops_what_runs(tmp_path: Path) -> None:
     tool, _ = make(tmp_path, patience_s=0.05)
     await tool.run({"command": "Start-Sleep 60"})

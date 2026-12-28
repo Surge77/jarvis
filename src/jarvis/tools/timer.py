@@ -9,6 +9,7 @@ from typing import Any
 
 from jarvis.timers import MAX_AHEAD, TimerError, Timers, local_now
 from jarvis.tools.base import Capability, ToolError, ToolResult
+from jarvis.tools.repeat import Repeat
 
 MAX_LABEL_CHARS = 100
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
@@ -46,8 +47,14 @@ class SetTimer:
         self._timers = timers
         self._announce = announce
         self._now = now
+        self._repeat = Repeat()
+        self._said = ToolResult("")
 
     async def run(self, args: Mapping[str, Any]) -> ToolResult:
+        # "In ten minutes" is another time a second later, and would ring twice.
+        asked = repr([args.get(key) for key in ("label", "minutes", "at", "day")])
+        if self._repeat.is_one(asked):
+            return self._said
         label = args.get("label")
         if not isinstance(label, str) or not label.strip():
             label = "Timer"
@@ -58,7 +65,9 @@ class SetTimer:
             raise ToolError(str(exc)) from exc
         when = timer.when(self._now())
         self._announce(f"Timer set for {when}: {timer.label}")
-        return ToolResult(f"Set. It rings at {when}.", untrusted=False)
+        self._repeat.done(asked)
+        self._said = ToolResult(f"Set. It rings at {when}.", untrusted=False)
+        return self._said
 
     def _due(self, args: Mapping[str, Any]) -> datetime:
         minutes, at, day = args.get("minutes"), args.get("at"), args.get("day")

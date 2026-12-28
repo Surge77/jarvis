@@ -61,6 +61,16 @@ async def test_keys(pc: FakePc) -> None:
             await tool.run(args)
 
 
+async def test_a_window_is_not_closed_twice(pc: FakePc) -> None:
+    tool = PressKeys(pc, print)
+    await tool.run({"keys": "alt+f4"})
+    assert "a moment ago" in (await tool.run({"keys": "alt+f4"})).output
+    await tool.run({"keys": "Alt + F4", "times": 2})
+    for _ in range(2):  # walking through a list is not a mistake
+        await tool.run({"keys": "down"})
+    assert pc.did == ["keys alt+f4 1", "keys Alt + F4 2", "keys down 1", "keys down 1"]
+
+
 async def test_scrolls_in_the_middle(pc: FakePc) -> None:
     tool = Scroll(pc)
     await tool.run({"direction": "down"})

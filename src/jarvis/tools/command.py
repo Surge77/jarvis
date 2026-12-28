@@ -11,6 +11,7 @@ import asyncio
 import os
 import shutil
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from jarvis.platform import processes
 from jarvis.policy import Policy
 from jarvis.redact import redact
 from jarvis.tools.base import Capability, ToolError, ToolResult
-from jarvis.tools.environment import for_others
+from jarvis.tools.environment import for_others, spelled_out
 from jarvis.tools.never import refusal
 from jarvis.tools.repeat import Repeat
 from jarvis.tools.shorten import shortened
@@ -71,7 +72,7 @@ class RunCommand:
         self._longest_s = longest_s
         self._repeat = Repeat()
         self._running: dict[asyncio.Task[ToolResult], str] = {}
-        self._long: asyncio.Task[ToolResult] | None = None  # the last one nobody waited for
+        self._long: list[asyncio.Task[ToolResult]] = []  # nobody waited for them; the last one last
 
     def preview(self, args: Mapping[str, Any]) -> str:
         if args.get("running") is not None:
@@ -90,11 +91,15 @@ class RunCommand:
         task = asyncio.create_task(self._work(command, folder), name="command")
         self._running[task] = command
         task.add_done_callback(self._over)
-        await asyncio.wait([task], timeout=self._patience_s)
+        try:
+            await asyncio.wait([task], timeout=self._patience_s)
+        except asyncio.CancelledError:  # the user talked on; the command goes on, too
+            self._nobody_waits_for(task)
+            raise
         if task.done():
             self._repeat.done(f"{folder} {command}")  # it may have taken longer than a moment
             return task.result()
-        self._long = task
+        self._nobody_waits_for(task)
         return ToolResult(
             "It is still running. Say so: the user is told when it is done.", untrusted=False
         )
@@ -126,9 +131,12 @@ class RunCommand:
             return ToolResult(f"Done.\n{output}")
         return ToolResult(f"It failed (exit code {done.code}).\n{output}", error=True)
 
+    def _nobody_waits_for(self, task: asyncio.Task[ToolResult]) -> None:
+        self._long = [*(one for one in self._long if not one.done()), task]
+
     def _over(self, task: asyncio.Task[ToolResult]) -> None:
         command = self._running.pop(task)
-        if task is not self._long or task.cancelled():
+        if task not in self._long or task.cancelled():
             return
         title = "A command failed" if task.result().error else "A command is done"
         self._done(title, redact(command).text[:200])
@@ -136,23 +144,30 @@ class RunCommand:
     async def _about_the_long_one(self, about: object) -> ToolResult:
         if about not in (_RESULT, _STOP):
             raise ToolError(f"'running' must be {_RESULT} or {_STOP}")
-        if self._long is None:
+        if not self._long:
             raise ToolError("No command has taken long.")
-        if about == _STOP and not self._long.done():
-            self._long.cancel()
-            await asyncio.wait([self._long])
-            return ToolResult("It is stopped.", untrusted=False)
-        if self._long.cancelled():
-            return ToolResult("It was stopped.", untrusted=False)
-        if not self._long.done():
-            return ToolResult("It is still running.", untrusted=False)
-        return self._long.result()
+        last = self._long[-1]
+        if about == _STOP and (running := [one for one in self._long if not one.done()]):
+            last, command = running[-1], self._running[running[-1]]
+            last.cancel()
+            await asyncio.wait([last])
+            result = ToolResult(f"It is stopped: {command[:100]}", untrusted=False)
+        elif last.cancelled():
+            result = ToolResult("It was stopped.", untrusted=False)
+        elif not last.done():
+            result = ToolResult("It is still running.", untrusted=False)
+        else:
+            result = last.result()
+        others = [self._running[one][:100] for one in self._long if one in self._running]
+        others = others if last.done() else others[:-1]
+        also = f"\nAlso still running: {'; '.join(others)}" if others else ""
+        return replace(result, output=result.output + also)
 
     def _folder(self, args: Mapping[str, Any]) -> Path:
         root, folder = self._policy.project_root.resolve(), args.get("folder")
         if folder is None:
             return root
-        path = root / os.path.expandvars(str(folder))
+        path = root / spelled_out(str(folder))
         if not path.is_dir():
             raise ToolError(f"There is no folder {folder!r}.")
         return path

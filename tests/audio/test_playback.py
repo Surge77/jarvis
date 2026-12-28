@@ -75,15 +75,59 @@ def test_it_is_playing_until_the_sound_has_left_the_device(rig: Rig) -> None:
     assert rig.drains == 1  # once per stretch of speech
 
 
-def test_flush_silences_the_next_block(rig: Rig) -> None:
+def test_flush_fades_out_within_the_next_block(rig: Rig) -> None:
     rig.playback.play(tone(100))
     rig.render()
 
     rig.playback.flush()
 
     assert not rig.playback.playing
+    block = rig.render()
+    assert block[0] == 10_000
+    assert (np.diff(block.astype(int)) >= -100).all()  # no click
+    assert not block[BLOCK // 2 :].any()
     assert not rig.render().any()
     assert rig.drains == 0  # flushed, not finished
+
+
+def test_what_nobody_has_heard_yet_is_not_faded_out(rig: Rig) -> None:
+    rig.playback.play(tone(100))
+    rig.playback.flush()
+    assert not rig.render().any()
+
+
+def test_flushing_twice_and_new_speech_right_after_it(rig: Rig) -> None:
+    rig.playback.play(tone(100))
+    rig.playback.duck()
+    rig.render()
+    rig.playback.flush()
+    rig.playback.flush()
+    rig.playback.unduck()
+    rig.playback.play(tone(1, 5))
+
+    block = rig.render()
+    assert block[0] == pytest.approx(10_000 * DUCKED_GAIN, abs=1)  # as loud as it was
+    assert block[BLOCK // 2 - 1] == 0
+    assert block[BLOCK // 2 + 1 :].any()
+
+
+@pytest.mark.parametrize("ducked", [False, True])
+def test_half_a_sample_waits_for_the_other_half(rig: Rig, ducked: bool) -> None:
+    speech = tone(1, 1_000)
+    if ducked:
+        rig.playback.duck()
+        rig.render()
+    rig.playback.play(speech[:101])
+    rig.playback.play(speech[101:])
+    assert (rig.render() == (100 if ducked else 1_000)).all()
+
+    rig.playback.play(b"\x01")
+    rig.playback.flush()
+    rig.playback.play(speech)
+    rig.playback.unduck()
+    rig.render()
+    rig.playback.play(speech)
+    assert (rig.render() == 1_000).all()
 
 
 def test_ducking_ramps_within_one_block_and_holds(rig: Rig) -> None:

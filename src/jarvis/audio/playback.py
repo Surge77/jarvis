@@ -19,6 +19,7 @@ from jarvis.audio.loudness import level_db
 from jarvis.voice.base import OUT_RATE
 
 DUCKED_GAIN = 0.1  # -20 dB: clearly yielding, still there if the user only coughed
+_FADE_BYTES = OUT_RATE * 2 // 200  # 5 ms: speech that stops at full height clicks
 _MAX_PLAYED_BLOCKS = 50  # half a second; only read while the microphone is open
 
 
@@ -34,6 +35,8 @@ class Playback:
         self._clock = clock
         self._lock = threading.Lock()
         self._queue = bytearray()
+        self._odd: bytes = b""  # half a sample at the end of a chunk
+        self._fade: bytes = b""  # the end of what was flushed
         self._sounding = False
         self._audible_until = 0.0
         self._gain = self._target_gain = 1.0
@@ -50,6 +53,7 @@ class Playback:
         with self._lock:
             self._latency_s = None
             self._queue.clear()
+            self._odd = self._fade = b""
             self._sounding = False
         self._played.clear()
 
@@ -68,11 +72,17 @@ class Playback:
     def play(self, pcm: bytes) -> None:
         with self._lock:
             if self._latency_s is not None:
-                self._queue += pcm
+                pcm = self._odd + pcm
+                whole = len(pcm) - len(pcm) % 2
+                self._queue += pcm[:whole]
+                self._odd = pcm[whole:]
 
     def flush(self) -> None:
         with self._lock:
+            if self._sounding:
+                self._fade = bytes(self._queue[:_FADE_BYTES])
             self._queue.clear()
+            self._odd = b""
             self._sounding = False
 
     def duck(self) -> None:
@@ -106,15 +116,18 @@ class Playback:
         size = frames * 2
         now = self._clock()
         with self._lock:
-            pcm = bytes(self._queue[:size])
-            del self._queue[:size]
+            fade, self._fade = self._fade[:size], b""
+            room = size - len(fade)
+            pcm = bytes(self._queue[:room])
+            del self._queue[:room]
             if pcm:
                 self._sounding = True
                 self._audible_until = now + (self._latency_s or 0.0) + len(pcm) / (OUT_RATE * 2)
             drained = not pcm and self._sounding and now >= self._audible_until
             if drained:
                 self._sounding = False
-        block = self._apply_gain(pcm).ljust(size, b"\0")
+        ending = _ramped(fade, self._gain, 0.0)
+        block = (ending + self._apply_gain(pcm)).ljust(size, b"\0")
         self._played.append(block)
         self._last = block
         if drained:
@@ -126,6 +139,11 @@ class Playback:
         self._gain = end
         if not pcm or start == end == 1.0:
             return pcm
-        samples = np.frombuffer(pcm, dtype=np.int16)
-        ramp = np.linspace(start, end, len(samples), dtype=np.float32)  # no click at the step
-        return (samples * ramp).astype(np.int16).tobytes()
+        return _ramped(pcm, start, end)
+
+
+def _ramped(pcm: bytes, start: float, end: float) -> bytes:
+    """Louder or quieter without a step, which would click."""
+    samples = np.frombuffer(pcm, dtype=np.int16)
+    ramp = np.linspace(start, end, len(samples), dtype=np.float32)
+    return (samples * ramp).astype(np.int16).tobytes()

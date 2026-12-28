@@ -74,36 +74,49 @@ class VadSettings:
     onset_s: float = 0.09  # this much speech in a row; a key press is shorter
     end_silence_s: float = 0.4  # ending too early is cheap: see ADR-0019
     patient_s: float = 1.0  # the same after the name, where people wait before they go on
+    longest_s: float = 60.0  # a television never stops talking
 
 
 class Endpointer:
+    """An utterance that has become too long ends, and what goes on after it is not a new one until
+    there has been a silence."""
+
     def __init__(self, settings: VadSettings | None = None) -> None:
         settings = settings or VadSettings()
         self._settings = settings
         self._onset_windows = max(1, round(settings.onset_s / WINDOW_S))
         self._end_windows = max(1, round(settings.end_silence_s / WINDOW_S))
         self._patient_windows = max(1, round(settings.patient_s / WINDOW_S))
+        self._longest_windows = round(settings.longest_s / WINDOW_S)
         self.patient = False
         self.reset()
 
     def reset(self) -> None:
         self.talking = False
         self.patient = False
+        self._windows = 0  # of this utterance
+        self._ignoring = False  # the rest of one that was too long
         self._run = 0  # windows in a row that argue for changing state
 
     def feed(self, probability: float) -> Edge | None:
-        limit = (
-            self._settings.stop_probability if self.talking else self._settings.start_probability
-        )
+        speech = self.talking or self._ignoring
+        limit = self._settings.stop_probability if speech else self._settings.start_probability
         voiced = probability >= limit
-        if voiced is self.talking:  # nothing argues for a change
+        self._windows += 1
+        if self.talking and self._windows >= self._longest_windows:
+            self._ignoring = True
+        elif voiced is speech:  # nothing argues for a change
             self._run = 0
             return None
-        self._run += 1
-        end = self._patient_windows if self.patient else self._end_windows
-        if self._run < (end if self.talking else self._onset_windows):
-            return None
-        self._run = 0
+        else:
+            self._run += 1
+            end = self._patient_windows if self.patient else self._end_windows
+            if self._run < (end if speech else self._onset_windows):
+                return None
+            if self._ignoring:
+                self._ignoring, self._run = False, 0
+                return None
+        self._run = self._windows = 0
         self.talking = not self.talking
         self.patient = self.patient and self.talking  # for one turn only
         return Edge.ONSET if self.talking else Edge.END

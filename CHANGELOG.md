@@ -82,6 +82,9 @@ All notable changes to this project are recorded here. The format follows
   inside lists are blanked there.
 - "My password is ..." is not kept as a note. Characters that cannot be seen are written out in every message.
 - "Notepad++" and "Notepad" are two different names.
+- A television or people who never stop talking kept a turn open for ever, and all of it was sent. A turn ends after a
+  minute now, and what goes on after it is not sent until there has been a silence.
+- Jarvis's voice stops without a click.
 
 ## [1.0.0] - 2026-12-24
 
